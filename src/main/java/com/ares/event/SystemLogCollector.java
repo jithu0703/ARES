@@ -1,0 +1,236 @@
+package com.ares.event;
+
+import com.typesafe.config.Config;
+import com.typesafe.config.ConfigFactory;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Collects system logs from Windows Event Log and Syslog sources.
+ * For demonstration purposes, this implementation simulates log collection.
+ * In a production environment, this would integrate with actual OS logging APIs.
+ */
+public class SystemLogCollector implements Runnable {
+
+    private static final Logger logger = LoggerFactory.getLogger(SystemLogCollector.class);
+    private final Config config;
+    private final BlockingQueue<LogEvent> logQueue;
+    private volatile boolean running = false;
+    private Thread collectionThread;
+
+    public SystemLogCollector() {
+        this.config = ConfigFactory.load();
+        this.logQueue = new ArrayBlockingQueue<>(10000);
+    }
+
+    @Override
+    public void run() {
+        running = true;
+        logger.info("Starting system log collection");
+
+        boolean winLogEnabled = config.getBoolean("ares.event.collection.log.windowsEventLogEnabled");
+        boolean syslogEnabled = config.getBoolean("ares.event.collection.log.syslogEnabled");
+        long pollInterval = config.getLong("ares.event.collection.log.pollIntervalMs");
+
+        if (winLogEnabled) {
+            logger.info("Windows Event Log collection enabled");
+        }
+        if (syslogEnabled) {
+            int syslogPort = config.getInt("ares.event.collection.log.syslogPort");
+            logger.info("Syslog collection enabled on port {}", syslogPort);
+        }
+
+        while (running) {
+            try {
+                // Simulate collecting logs from various sources
+                if (winLogEnabled) {
+                    collectWindowsEventLogs();
+                }
+                if (syslogEnabled) {
+                    collectSyslog();
+                }
+
+                // Sleep until next polling interval
+                TimeUnit.MILLISECONDS.sleep(pollInterval);
+            } catch (InterruptedException e) {
+                logger.info("System log collector interrupted");
+                Thread.currentThread().interrupt();
+                break;
+            } catch (Exception e) {
+                logger.error("Error in log collection", e);
+                try {
+                    TimeUnit.MILLISECONDS.sleep(5000); // Wait before retrying after error
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+    }
+
+    private void collectWindowsEventLogs() {
+        // Simulated Windows Event Log collection
+        // In production, this would use JNA/JNI to interact with Windows Event Log API
+        long timestamp = System.currentTimeMillis();
+
+        // Simulate different types of events
+        String[] eventTypes = {"Security", "System", "Application"};
+        String[] eventSources = {"Microsoft-Windows-Security-Auditing", "Microsoft-Windows-WindowsUpdateClient",
+                                "Microsoft-Windows-DNS-Client", "Microsoft-Windows-PowerShell"};
+        int[] eventIds = {4624, 4625, 4634, 4648, 4672, 4688, 4698, 4700, 4702, 4703, 4704, 4705, 4716, 4717, 4718, 4719, 4720};
+
+        String eventType = eventTypes[(int) (Math.random() * eventTypes.length)];
+        String source = eventSources[(int) (Math.random() * eventSources.length)];
+        int eventId = eventIds[(int) (Math.random() * eventIds.length)];
+
+        String message = String.format("Simulated %s event from source %s with ID %d", eventType, source, eventId);
+
+        LogEvent event = new LogEvent(timestamp, "Windows Event Log", eventType, source, String.valueOf(eventId), message);
+        try {
+            if (!logQueue.offer(event)) {
+                logger.warn("Log queue full, dropping Windows event log entry");
+            }
+        } catch (Exception e) {
+            logger.error("Failed to queue Windows event log", e);
+        }
+    }
+
+    private void collectSyslog() {
+        // Simulated Syslog collection
+        // In production, this would listen on UDP/TCP port for syslog messages
+        long timestamp = System.currentTimeMillis();
+
+        String[] facilities = {"kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp", "cron"};
+        String[] severities = {"emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"};
+        String[] hostnames = {"web-server-01", "db-server-01", "app-server-01", "dc-01", "ws-user-01"};
+        String[] messages = {
+            "User login successful",
+            "Failed password attempt",
+            "Service started",
+            "Service stopped",
+            "Configuration changed",
+            "Disk usage above threshold",
+            "Network interface link down",
+            "Network interface link up",
+            "Firewall packet dropped",
+            "Antivirus signature update"
+        };
+
+        String facility = facilities[(int) (Math.random() * facilities.length)];
+        String severity = severities[(int) (Math.random() * severities.length)];
+        String hostname = hostnames[(int) (Math.random() * hostnames.length)];
+        String message = messages[(int) (Math.random() * messages.length)];
+
+        // Simulate RFC 3164 or RFC 5424 syslog format
+        String syslogMessage = String.format("<%d>%s %s %s: %s",
+                facilityCode(facility) * 8 + severityCode(severity),
+                hostname,
+                facility,
+                severity,
+                message);
+
+        LogEvent event = new LogEvent(timestamp, "Syslog", facility, severity, "-1", syslogMessage);
+        try {
+            if (!logQueue.offer(event)) {
+                logger.warn("Log queue full, dropping syslog entry");
+            }
+        } catch (Exception e) {
+            logger.error("Failed to queue syslog entry", e);
+        }
+    }
+
+    private int facilityCode(String facility) {
+        String[] facilities = {"kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp", "cron"};
+        for (int i = 0; i < facilities.length; i++) {
+            if (facilities[i].equals(facility)) return i;
+        }
+        return 1; // default to user-level
+    }
+
+    private int severityCode(String severity) {
+        String[] severities = {"emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"};
+        for (int i = 0; i < severities.length; i++) {
+            if (severities[i].equals(severity)) return i;
+        }
+        return 4; // default to warning
+    }
+
+    /**
+     * Stops the system log collector gracefully.
+     */
+    public void stop() {
+        logger.info("Stopping system log collector");
+        running = false;
+        if (collectionThread != null) {
+            collectionThread.interrupt();
+        }
+    }
+
+    /**
+     * Starts the system log collector in a new thread.
+     */
+    public void start() {
+        collectionThread = new Thread(this, "SystemLogCollector");
+        collectionThread.setDaemon(true);
+        collectionThread.start();
+    }
+
+    /**
+     * Retrieves a log event from the queue (blocking).
+     * @return LogEvent or null if interrupted
+     * @throws InterruptedException
+     */
+    public LogEvent getLogEvent() throws InterruptedException {
+        return logQueue.take();
+    }
+
+    /**
+     * Retrieves a log event from the queue with timeout.
+     * @param timeoutMillis timeout in milliseconds
+     * @return LogEvent or null if timeout
+     * @throws InterruptedException
+     */
+    public LogEvent getLogEvent(long timeoutMillis) throws InterruptedException {
+        return logQueue.poll(timeoutMillis, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * Represents a system log event with timestamp and metadata.
+     */
+    public static class LogEvent {
+        private final long timestamp;
+        private final String source; // Windows Event Log, Syslog, etc.
+        private final String facilityOrLogType; // For Syslog: facility, for Windows: Log type (Security/System/Application)
+        private final String severityOrEventLevel; // For Syslog: severity, for Windows: Event level
+        private final String eventId; // Event ID
+        private final String message; // The log message
+
+        public LogEvent(long timestamp, String source, String facilityOrLogType,
+                       String severityOrEventLevel, String eventId, String message) {
+            this.timestamp = timestamp;
+            this.source = source;
+            this.facilityOrLogType = facilityOrLogType;
+            this.severityOrEventLevel = severityOrEventLevel;
+            this.eventId = eventId;
+            this.message = message;
+        }
+
+        public long getTimestamp() { return timestamp; }
+        public String getSource() { return source; }
+        public String getFacilityOrLogType() { return facilityOrLogType; }
+        public String getSeverityOrEventLevel() { return severityOrEventLevel; }
+        public String getEventId() { return eventId; }
+        public String getMessage() { return message; }
+
+        @Override
+        public String toString() {
+            return String.format("LogEvent{ts=%d, src='%s', facility='%s', severity='%s', id='%s', msg='%s'}",
+                    timestamp, source, facilityOrLogType, severityOrEventLevel, eventId, message.length() > 50 ?
+                    message.substring(0, 47) + "..." : message);
+        }
+    }
+}
