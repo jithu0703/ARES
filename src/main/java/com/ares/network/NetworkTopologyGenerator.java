@@ -243,8 +243,8 @@ public class NetworkTopologyGenerator {
 
         // Create a partially meshed core network
         for (int i = 0; i < coreNodes.size(); i++) {
-            for (int j = i + 1; j < Math.min(i + 4, coreNodes.size())); // Connect each node to up to 3 others
-            {
+            // Connect each node to up to 3 others
+            for (int j = i + 1; j < Math.min(i + 4, coreNodes.size()); j++) {
                 NetworkNode source = coreNodes.get(i);
                 NetworkNode target = coreNodes.get(j);
                 int bandwidth = 1000 + random.nextInt(9000); // 1Gbps-10Gbps

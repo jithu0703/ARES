@@ -84,12 +84,16 @@ public class SystemLogCollector implements Runnable {
         int[] eventIds = {4624, 4625, 4634, 4648, 4672, 4688, 4698, 4700, 4702, 4703, 4704, 4705, 4716, 4717, 4718, 4719, 4720};
 
         String eventType = eventTypes[(int) (Math.random() * eventTypes.length)];
-        String source = eventSources[(int) (Math.random() * eventSources.length)];
+        String provider = eventSources[(int) (Math.random() * eventSources.length)];
         int eventId = eventIds[(int) (Math.random() * eventIds.length)];
 
-        String message = String.format("Simulated %s event from source %s with ID %d", eventType, source, eventId);
+        // The provider name used to be passed in the severity/event-level slot, which
+        // left every Windows event with a bogus level and no usable severity signal.
+        String level = windowsEventLevel(eventId);
 
-        LogEvent event = new LogEvent(timestamp, "Windows Event Log", eventType, source, String.valueOf(eventId), message);
+        String message = String.format("Simulated %s event from source %s with ID %d", eventType, provider, eventId);
+
+        LogEvent event = new LogEvent(timestamp, "Windows Event Log", eventType, level, String.valueOf(eventId), message);
         try {
             if (!logQueue.offer(event)) {
                 logger.warn("Log queue full, dropping Windows event log entry");
@@ -140,6 +144,27 @@ public class SystemLogCollector implements Runnable {
             }
         } catch (Exception e) {
             logger.error("Failed to queue syslog entry", e);
+        }
+    }
+
+    /**
+     * Maps a simulated Windows Security event ID to the event level Windows would
+     * record for it, so downstream normalization has a real severity to work with.
+     *
+     * @param eventId Windows event ID
+     * @return "Error", "Warning" or "Information"
+     */
+    private String windowsEventLevel(int eventId) {
+        switch (eventId) {
+            case 4625: // An account failed to log on
+                return "Error";
+            case 4648: // Logon attempted using explicit credentials
+            case 4672: // Special privileges assigned to new logon
+            case 4698: // Scheduled task created
+            case 4720: // User account created
+                return "Warning";
+            default:
+                return "Information";
         }
     }
 

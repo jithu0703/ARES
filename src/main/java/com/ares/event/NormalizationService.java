@@ -4,14 +4,10 @@ import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.pcap4j.packet.Packet;
 
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Normalizes disparate event formats (packet events, log events) into a common format.
@@ -143,12 +139,24 @@ public class NormalizationService {
         return "low"; // Most packets are low severity by default
     }
 
+    /**
+     * Reduces a source label to a stable key, so that display forms such as
+     * "Windows Event Log" and wire forms such as "windows_event_log" both match.
+     */
+    private static String canonicalSource(String source) {
+        if (source == null) {
+            return "";
+        }
+        return source.trim().toLowerCase().replaceAll("[^a-z0-9]+", "_");
+    }
+
     private String determineLogSeverity(String source, String severityLevel, String message) {
         String lowerMessage = message.toLowerCase();
-        String lowerSeverity = severityLevel.toLowerCase();
+        String lowerSeverity = severityLevel == null ? "" : severityLevel.toLowerCase();
+        String sourceKey = canonicalSource(source);
 
         // Windows Event Log severity mapping
-        if ("windows_event_log".equalsIgnoreCase(source)) {
+        if ("windows_event_log".equals(sourceKey)) {
             switch (lowerSeverity) {
                 case "critical":
                 case "error":
@@ -171,7 +179,7 @@ public class NormalizationService {
         }
 
         // Syslog severity mapping
-        if ("syslog".equalsIgnoreCase(source)) {
+        if ("syslog".equals(sourceKey)) {
             switch (lowerSeverity) {
                 case "emerg":
                 case "alert":

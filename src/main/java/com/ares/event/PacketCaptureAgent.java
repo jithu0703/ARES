@@ -32,7 +32,11 @@ public class PacketCaptureAgent implements Runnable {
         int readTimeout = config.getInt("ares.event.collection.packet.timeoutMs");
 
         try {
-            this.handle = Pcaps.openLive(interfaceName, snapshotLength, PcapNetworkInterface.PromiscuousMode.PROMISCUOUS, readTimeout);
+            PcapNetworkInterface nif = Pcaps.getDevByName(interfaceName);
+            if (nif == null) {
+                throw new RuntimeException("No such network interface: " + interfaceName);
+            }
+            this.handle = nif.openLive(snapshotLength, PcapNetworkInterface.PromiscuousMode.PROMISCUOUS, readTimeout);
             logger.info("Packet capture agent initialized on interface: {}", interfaceName);
         } catch (PcapNativeException e) {
             throw new RuntimeException("Failed to open packet capture interface: " + interfaceName, e);
@@ -63,6 +67,10 @@ public class PacketCaptureAgent implements Runnable {
         } catch (InterruptedException e) {
             logger.info("Packet capture loop interrupted");
             Thread.currentThread().interrupt();
+        } catch (PcapNativeException e) {
+            logger.error("Native pcap error during capture loop", e);
+        } catch (NotOpenException e) {
+            logger.error("Handle was not open when capture loop started", e);
         } finally {
             cleanup();
         }
@@ -74,8 +82,12 @@ public class PacketCaptureAgent implements Runnable {
     public void stop() {
         logger.info("Stopping packet capture agent");
         running = false;
-        if (handle != null && !handle.isClosed()) {
-            handle.breakLoop();
+        if (handle != null && handle.isOpen()) {
+            try {
+                handle.breakLoop();
+            } catch (NotOpenException e) {
+                logger.warn("Handle already closed when attempting to break loop", e);
+            }
         }
         if (captureThread != null) {
             captureThread.interrupt();
@@ -111,7 +123,7 @@ public class PacketCaptureAgent implements Runnable {
     }
 
     private void cleanup() {
-        if (handle != null && !handle.isClosed()) {
+        if (handle != null && handle.isOpen()) {
             handle.close();
         }
         logger.info("Packet capture agent cleaned up");
