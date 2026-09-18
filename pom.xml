@@ -22,14 +22,13 @@
         <deeplearning4j.version>1.0.0-beta7</deeplearning4j.version>
         <tinkergraph.version>3.6.3</tinkergraph.version>
         <netty.version>4.1.82.Final</netty.version>
-        <pcap4j.version>2.0.0</pcap4j.version>
+        <pcap4j.version>1.8.2</pcap4j.version>
         <logback.version>1.4.5</logback.version>
         <slf4j.version>2.0.9</slf4j.version>
         <typesafe.config.version>1.4.2</typesafe.config.version>
         <guice.version>5.1.0</guice.version>
         <junit.jupiter.version>5.9.2</junit.jupiter.version>
         <mockito.version>5.2.0</mockito.version>
-        <testcontainers.version>1.18.2</testcontainers.version>
         <lombok.version>1.18.28</lombok.version>
         <bouncycastle.version>1.76</bouncycastle.version>
     </properties>
@@ -65,15 +64,48 @@
         </dependency>
 
         <!-- Deeplearning4j -->
+        <!--
+          deeplearning4j-core transitively drags in the full JavaCV media stack
+          (opencv, ffmpeg, tesseract, librealsense, ...) via datavec-data-image,
+          plus hdf5-platform - each bundling native binaries for EVERY supported
+          OS/arch. Together they accounted for the bulk of a 671MB uber-JAR.
+          None of it is used: ARES feeds numeric/network features to the anomaly
+          detector, never images or video, and does not import Keras models.
+          Revisit these exclusions if M3 ML work ever needs image datavec or
+          HDF5-based model import.
+        -->
         <dependency>
             <groupId>org.deeplearning4j</groupId>
             <artifactId>deeplearning4j-core</artifactId>
             <version>${deeplearning4j.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.datavec</groupId>
+                    <artifactId>datavec-data-image</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.bytedeco</groupId>
+                    <artifactId>hdf5-platform</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
+
+        <!--
+          nd4j native backend: pinned to the Windows x86_64 classifier only.
+          nd4j-native-platform (the previous dependency) bundles binaries for
+          every supported OS/arch (linux, macosx, linux-ppc64le, android, etc.)
+          so the same POM works unmodified anywhere - but that means every
+          build on this Windows machine was also downloading 30-40MB jars for
+          platforms that will never run here. Swapping to nd4j-native with an
+          explicit classifier keeps just the one binary this machine needs.
+          If this project ever needs to run/build on Linux or macOS too,
+          switch this back to nd4j-native-platform.
+        -->
         <dependency>
             <groupId>org.nd4j</groupId>
-            <artifactId>nd4j-native-platform</artifactId>
+            <artifactId>nd4j-native</artifactId>
             <version>${deeplearning4j.version}</version>
+            <classifier>windows-x86_64</classifier>
         </dependency>
 
         <!-- Apache TinkerPop -->
@@ -142,6 +174,33 @@
             <artifactId>bcprov-jdk18on</artifactId>
             <version>${bouncycastle.version}</version>
         </dependency>
+
+        <!--
+          Testing. These were listed in the docs and had version properties
+          declared, but the dependencies themselves were never added, so
+          `mvn test` silently ran zero tests.
+          Testcontainers is deliberately NOT declared yet: nothing needs a
+          container. Add it (and a Docker prerequisite note) alongside the
+          first integration test that does.
+        -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>${junit.jupiter.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <version>${mockito.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-junit-jupiter</artifactId>
+            <version>${mockito.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -174,23 +233,6 @@
                 </configuration>
             </plugin>
 
-            <!-- Lombok Plugin -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-antrun-plugin</artifactId>
-                <version>1.8</version>
-                <executions>
-                    <execution>
-                        <phase>validate</phase>
-                        <configuration>
-                            <target>
-                                <echo>Adding Lombok to compiler path</echo>
-                            </target>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-
             <!-- Shade Plugin for Fat JAR -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -204,10 +246,48 @@
                         </goals>
                         <configuration>
                             <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <!--
+                              Attach the uber-JAR under the "shaded" classifier instead of
+                              replacing the main artifact, so the documented
+                              target/ARES-1.0.0-SNAPSHOT-shaded.jar actually exists.
+                            -->
+                            <shadedArtifactAttached>true</shadedArtifactAttached>
+                            <shadedClassifierName>shaded</shadedClassifierName>
+                            <filters>
+                                <filter>
+                                    <artifact>*:*</artifact>
+                                    <excludes>
+                                        <!--
+                                          Bouncy Castle ships a signed JAR. Copying its
+                                          signature files into the uber-JAR made the JVM
+                                          reject the whole artifact at startup with
+                                          "SecurityException: Invalid signature file digest
+                                          for Manifest main attributes".
+                                        -->
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
+                                        <!-- Meaningless (and conflicting) on a flat classpath. -->
+                                        <exclude>module-info.class</exclude>
+                                        <exclude>META-INF/versions/*/module-info.class</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
                             <transformers>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                                     <mainClass>com.ares.Main</mainClass>
                                 </transformer>
+                                <!--
+                                  Akka and Typesafe Config split settings across several
+                                  reference.conf files. The default shade behaviour keeps
+                                  only one, which strips akka.version and friends and makes
+                                  the actor system fail to start. Concatenate them instead.
+                                -->
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer">
+                                    <resource>reference.conf</resource>
+                                </transformer>
+                                <!-- Merge META-INF/services entries rather than dropping all but one. -->
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                             </transformers>
                         </configuration>
                     </execution>
