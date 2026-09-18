@@ -1,60 +1,67 @@
 # ARES: Autonomous Response & Enterprise Security System
 
-ARES is a modular, layered architecture for autonomous cyber-defense and incident response. It simulates enterprise network traffic, collects and normalizes events, detects threats using rule-based and ML-based approaches, constructs attack graphs, assesses risk, and enables autonomous response actions.
+ARES is a modular, layered platform for autonomous cyber-defense and incident response. It simulates an enterprise network, collects and normalizes events, detects threats using rule-based and ML-based approaches, constructs attack graphs, assesses risk, and enables autonomous response actions.
 
 ## Overview
 
-The project is organized into milestones, each delivering a set of capabilities. The current implementation focuses on the foundational components: network simulation, event collection, and normalization.
+The project is organized into milestones, each delivering a set of capabilities. The implementation currently covers the foundational layers: network simulation, event collection, and normalization. Detection, attack-graph, risk, response, and dashboard layers are designed but not yet built.
 
 ## Architecture
 
-ARES follows a layered architecture:
-
-1. **Network Simulation** - Generates realistic enterprise network topology
-2. **Event Collection & Ingestion** - Captures network packets and system logs
-3. **Feature Extraction & Normalization** - Converts raw events to Common Event Format
-4. **Threat Detection Engine** - Rule-based and ML-based anomaly detection (planned)
-5. **Attack Graph Construction** - Temporal graph representing attack progression (planned)
-6. **Risk Assessment Engine** - CVSS-based scoring with asset criticality (planned)
-7. **Autonomous Response Engine** - Policy-driven response actions (planned)
-8. **Incident Management & Reporting** - Audit logging and incident reports (planned)
-9. **Real-Time Visualization Dashboard** - Network topology and alert visualization (planned)
+| # | Layer | Status |
+|---|-------|--------|
+| 1 | **Network Simulation** — realistic enterprise topology generation | Implemented |
+| 2 | **Event Collection & Ingestion** — packet capture and system logs | Implemented |
+| 3 | **Feature Extraction & Normalization** — common event format | Implemented |
+| 4 | **Threat Detection Engine** — rule-based and ML anomaly detection | Planned (M3) |
+| 5 | **Attack Graph Construction** — temporal attack progression graph | Planned (M4) |
+| 6 | **Risk Assessment Engine** — CVSS-based scoring with asset criticality | Planned (M4) |
+| 7 | **Autonomous Response Engine** — policy-driven response actions | Planned (M5) |
+| 8 | **Incident Management & Reporting** — audit logging and reports | Planned (M6) |
+| 9 | **Real-Time Visualization Dashboard** — topology and alert views | Planned (M6) |
 
 ## Technology Stack
 
-- **Language**: Java 17 LTS
-- **Build**: Maven 3.8+
-- **Concurrency**: Akka Typed Actors (planned)
-- **Machine Learning**: Deeplearning4j (for anomaly detection)
-- **Graph Processing**: Apache TinkerPop (for attack graphs)
-- **Networking**: Netty (high-performance I/O), Pcap4J (packet capture)
-- **Logging**: SLF4J with Logback
-- **Configuration**: Typesafe Config (HOCON)
-- **Dependency Injection**: Google Guice
-- **Testing**: JUnit 5, Mockito, Testcontainers
-- **UI**: JavaFX 17 (for dashboard)
+| Concern | Choice | In use today |
+|---------|--------|--------------|
+| Language | Java 17 LTS | Yes |
+| Build | Maven 3.8+ | Yes |
+| Logging | SLF4J 2.0.9 + Logback 1.4.5 | Yes |
+| Configuration | Typesafe Config (HOCON) 1.4.2 | Yes |
+| Packet capture | Pcap4J 1.8.2 | Yes |
+| Testing | JUnit 5.9.2, Mockito 5.2.0 | Yes |
+| Concurrency | Akka Typed Actors 2.8.0 | Declared, unused until M3 |
+| Machine Learning | Deeplearning4j 1.0.0-beta7 | Declared, unused until M3 |
+| Graph Processing | Apache TinkerPop 3.6.3 | Declared, unused until M4 |
+| Networking | Netty 4.1.82.Final | Declared, unused |
+| Dependency Injection | Google Guice 5.1.0 | Declared, unused |
+| Crypto | Bouncy Castle 1.76 | Declared, unused |
+| UI | JavaFX 17.0.1 | Declared, unused until M6 |
+
+> Integration testing with Testcontainers is planned for Milestone 7; the dependency will be added alongside the first test that needs it.
 
 ## Current Status
 
-See the `MILESTONES/` directory for detailed milestone status.
-
-- **Milestone 1: Project Setup & Basic Simulation** - Completed
-- **Milestone 2: Functional Event Ingestion Pipeline** - Completed
-- **Milestone 3: Core Detection Engine** - Not Started
-- **Milestones 4-8** - Not Started
+| Milestone | Name | Status |
+|-----------|------|--------|
+| 1 | Project Setup & Basic Simulation | Completed |
+| 2 | Functional Event Ingestion Pipeline | Completed |
+| 3 | Core Detection Engine | Not Started |
+| 4–8 | Attack graphs through advanced features | Not Started |
 
 ## Getting Started
 
 ### Prerequisites
 - Java 17 JDK
 - Maven 3.8+
+- **For live packet capture only:** [Npcap](https://npcap.com/) on Windows, or libpcap on Linux/macOS, plus the privileges to open an interface in promiscuous mode. Nothing else in the build or test suite requires it.
 
 ### Build
 ```bash
 mvn clean compile
 ```
 
-### Run Tests
+### Run tests
 ```bash
 mvn test
 ```
@@ -63,37 +70,57 @@ mvn test
 ```bash
 mvn package
 ```
-Produces a shaded JAR: `target/ARES-1.0.0-SNAPSHOT-shaded.jar`
+Produces two artifacts in `target/`:
+- `ARES-1.0.0-SNAPSHOT.jar` — thin JAR, project classes only
+- `ARES-1.0.0-SNAPSHOT-shaded.jar` — executable uber-JAR with all dependencies
 
-### Run the Application
+### Run the application
 ```bash
 java -jar target/ARES-1.0.0-SNAPSHOT-shaded.jar
 ```
 
+`Main` currently loads configuration and logs that the system is ready; the pipeline wiring is still a set of TODOs. Two components have `main` methods you can run directly to see them work:
+
+```bash
+java -cp target/ARES-1.0.0-SNAPSHOT-shaded.jar com.ares.network.NetworkTopologyGenerator
+java -cp target/ARES-1.0.0-SNAPSHOT-shaded.jar com.ares.event.NormalizationService
+```
+
+## Configuration
+
+All settings live in [`src/main/resources/application.conf`](src/main/resources/application.conf) (HOCON) and can be overridden with system properties or an alternative config file:
+
+```bash
+java -Dares.network.topology.servers=25 -jar target/ARES-1.0.0-SNAPSHOT-shaded.jar
+java -Dconfig.file=/path/to/my.conf -jar target/ARES-1.0.0-SNAPSHOT-shaded.jar
+```
+
+> `ares.event.collection.packet.interface` defaults to `eth0`, which does not exist on Windows. Set it to a real adapter name before starting `PacketCaptureAgent`, or it will fail to open the interface.
+
 ## Project Structure
+
 ```
 ARES/
-├── .git/
-├── MILESTONES/          # Milestone status files
 ├── src/
 │   ├── main/
-│   │   ├── java/
-│   │   │   └── com/ares/
-│   │   │       ├── Main.java
-│   │   │       ├── event/        # Packet capture, log collection, normalization
-│   │   │       └── network/      # Network topology generation
+│   │   ├── java/com/ares/
+│   │   │   ├── Main.java            # Entry point
+│   │   │   ├── event/               # Packet capture, log collection, normalization
+│   │   │   └── network/             # Network topology generation
 │   │   └── resources/
-│   │       ├── application.conf  # HOCON configuration
-│   │   └── logback.xml           # Logging configuration
+│   │       ├── application.conf     # HOCON configuration
+│   │       └── logback.xml          # Logging configuration
 │   └── test/
-│       └── java/
-└── pom.xml
+│       ├── java/com/ares/           # JUnit 5 tests mirroring the main packages
+│       └── resources/
+├── pom.xml
+└── README.md
 ```
 
 ## License
 
+Not yet chosen.
+
 ## Acknowledgements
 
-
----
-*This README will be updated as the project progresses.*
+Built on Pcap4J, Typesafe Config, Logback, and the Deeplearning4j / TinkerPop / Akka ecosystems.
