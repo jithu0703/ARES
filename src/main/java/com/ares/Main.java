@@ -2,6 +2,7 @@ package com.ares;
 
 import akka.actor.typed.ActorSystem;
 import com.ares.detection.Alert;
+import com.ares.detection.CompositeListener;
 import com.ares.detection.DetectionConfig;
 import com.ares.detection.DetectionEngine;
 import com.ares.detection.DetectionPipeline;
@@ -10,12 +11,24 @@ import com.ares.detection.correlation.Incident;
 import com.ares.event.NormalizationService;
 import com.ares.event.PacketCaptureAgent;
 import com.ares.event.SystemLogCollector;
+import com.ares.graph.AttackGraph;
+import com.ares.graph.AttackGraphBuilder;
+import com.ares.graph.AttackPathFinder;
+import com.ares.graph.BayesianLinker;
+import com.ares.graph.GraphConfig;
+import com.ares.graph.LinkingConfig;
 import com.ares.network.NetworkTopologyGenerator;
+import com.ares.risk.AssetInventory;
+import com.ares.risk.RiskAssessment;
+import com.ares.risk.RiskConfig;
+import com.ares.risk.RiskEngine;
+import com.ares.risk.VulnerabilityCatalog;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -38,12 +51,23 @@ public class Main {
         logger.info("Configuration loaded: {}", config.getString("ares.network.topology.servers") + " servers configured");
         long runSeconds = parseRunSeconds(args);
 
-        // Network simulation: the topology doubles as the asset inventory for entity resolution
-        EntityResolver resolver = EntityResolver.fromTopology(new NetworkTopologyGenerator().generateTopology());
+        // Network simulation: the topology doubles as the asset inventory for entity resolution and risk
+        Map<String, Object> topology = new NetworkTopologyGenerator().generateTopology();
+        EntityResolver resolver = EntityResolver.fromTopology(topology);
+
+        // Attack graph and risk scoring; they run on the detection actor's thread, graph builder first
+        RiskConfig riskConfig = RiskConfig.load();
+        AttackGraph graph = new AttackGraph();
+        AttackGraphBuilder graphBuilder = new AttackGraphBuilder(graph, GraphConfig.load(), resolver);
+        RiskEngine riskEngine = new RiskEngine(graph,
+                new AttackPathFinder(new BayesianLinker(LinkingConfig.load())),
+                AssetInventory.fromTopology(topology, riskConfig), VulnerabilityCatalog.load(), riskConfig,
+                Main::logRisk);
 
         // Detection engine, hosted in an actor so every detector is driven from a single thread
         ActorSystem<DetectionPipeline.Command> system = ActorSystem.create(
-                DetectionPipeline.create(DetectionConfig.load(), resolver, new LoggingListener()), "ares");
+                DetectionPipeline.create(DetectionConfig.load(), resolver,
+                        new CompositeListener(new LoggingListener(), graphBuilder, riskEngine)), "ares");
         NormalizationService normalizer = new NormalizationService();
 
         // Event collection
@@ -140,7 +164,13 @@ public class Main {
         return t;
     }
 
-    /** Logs detections; later milestones will feed the attack graph and response engine instead. */
+    private static void logRisk(RiskAssessment r) {
+        logger.warn("RISK incident {} = {} [{}] at {} (cvss {}, criticality {}, path {} steps @ {})", r.incidentId(),
+                String.format("%.1f", r.score()), r.level(), r.targetEntity(), r.cvss(),
+                String.format("%.2f", r.criticality()), r.pathLength(), String.format("%.2f", r.pathConfidence()));
+    }
+
+    /** Logs detections; the attack graph and risk engine run alongside it. */
     private static final class LoggingListener implements DetectionEngine.Listener {
         @Override
         public void onAlert(Alert a) {
