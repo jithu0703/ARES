@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
@@ -65,7 +66,7 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
     private final EntityResolver resolver;
     private final ResponseConfig config;
     private final Function<String, Optional<RiskAssessment>> assessments;
-    private final List<ResponseGuard> guards;
+    private final List<ResponseGuard> guards = new CopyOnWriteArrayList<>();
     private final LongSupplier clock;
     private final Consumer<ResponseRecord> sink;
 
@@ -80,6 +81,7 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
         final Map<String, Active> active = new LinkedHashMap<>(); // execution order
         final Set<String> attempted = new HashSet<>();
         final Set<String> vetoes = new HashSet<>();
+        Incident incident;
         boolean closed;
     }
 
@@ -109,7 +111,7 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
         this.resolver = resolver;
         this.config = config;
         this.assessments = assessments;
-        this.guards = List.copyOf(guards);
+        this.guards.addAll(guards);
         this.clock = clock;
         this.sink = sink;
     }
@@ -131,6 +133,7 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
     public synchronized List<ResponseRecord> respond(Incident incident, RiskAssessment assessment) {
         List<ResponseRecord> out = new ArrayList<>();
         IncidentState st = touch(incident.incidentId());
+        st.incident = incident;
         if (st.closed) {
             return out;
         }
@@ -279,6 +282,17 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
             st.active.values().forEach(a -> out.add(a.record()));
         }
         return out;
+    }
+
+    /** Adds a veto consulted before any action of an incident runs. */
+    public void addGuard(ResponseGuard guard) {
+        guards.add(guard);
+    }
+
+    /** @return the latest snapshot of the incident as the orchestrator saw it, if it is still remembered */
+    public synchronized Optional<Incident> incidentOf(String incidentId) {
+        IncidentState st = states.get(incidentId);
+        return st == null ? Optional.empty() : Optional.ofNullable(st.incident);
     }
 
     public synchronized int activeCount() {
