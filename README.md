@@ -4,7 +4,7 @@ ARES is a modular, layered platform for autonomous cyber-defense and incident re
 
 ## Overview
 
-The project is organized into milestones, each delivering a set of capabilities. The implementation currently covers the foundational layers: network simulation, event collection, and normalization. Detection, attack-graph, risk, response, and dashboard layers are designed but not yet built.
+The project is organized into milestones, each delivering a set of capabilities. The implementation currently covers network simulation, event collection, normalization, and the core detection engine (signature rules, statistical and Isolation Forest anomaly detection, and alert correlation into incidents). Attack-graph, risk, response, and dashboard layers are designed but not yet built.
 
 ## Architecture
 
@@ -13,7 +13,7 @@ The project is organized into milestones, each delivering a set of capabilities.
 | 1 | **Network Simulation** — realistic enterprise topology generation | Implemented |
 | 2 | **Event Collection & Ingestion** — packet capture and system logs | Implemented |
 | 3 | **Feature Extraction & Normalization** — common event format | Implemented |
-| 4 | **Threat Detection Engine** — rule-based and ML anomaly detection | Planned (M3) |
+| 4 | **Threat Detection Engine** — rule-based and ML anomaly detection | Implemented |
 | 5 | **Attack Graph Construction** — temporal attack progression graph | Planned (M4) |
 | 6 | **Risk Assessment Engine** — CVSS-based scoring with asset criticality | Planned (M4) |
 | 7 | **Autonomous Response Engine** — policy-driven response actions | Planned (M5) |
@@ -30,8 +30,8 @@ The project is organized into milestones, each delivering a set of capabilities.
 | Configuration | Typesafe Config (HOCON) 1.4.2 | Yes |
 | Packet capture | Pcap4J 1.8.2 | Yes |
 | Testing | JUnit 5.9.2, Mockito 5.2.0 | Yes |
-| Concurrency | Akka Typed Actors 2.8.0 | Declared, unused until M3 |
-| Machine Learning | Deeplearning4j 1.0.0-beta7 | Declared, unused until M3 |
+| Concurrency | Akka Typed Actors 2.8.0 | Yes (detection pipeline) |
+| Machine Learning | Deeplearning4j 1.0.0-beta7 | Declared, unused (Isolation Forest is implemented in plain Java) |
 | Graph Processing | Apache TinkerPop 3.6.3 | Declared, unused until M4 |
 | Networking | Netty 4.1.82.Final | Declared, unused |
 | Dependency Injection | Google Guice 5.1.0 | Declared, unused |
@@ -46,7 +46,7 @@ The project is organized into milestones, each delivering a set of capabilities.
 |-----------|------|--------|
 | 1 | Project Setup & Basic Simulation | Completed |
 | 2 | Functional Event Ingestion Pipeline | Completed |
-| 3 | Core Detection Engine | Not Started |
+| 3 | Core Detection Engine | Completed |
 | 4–8 | Attack graphs through advanced features | Not Started |
 
 ## Getting Started
@@ -79,7 +79,7 @@ Produces two artifacts in `target/`:
 java -jar target/ARES-1.0.0-SNAPSHOT-shaded.jar
 ```
 
-`Main` currently loads configuration and logs that the system is ready; the pipeline wiring is still a set of TODOs. Two components have `main` methods you can run directly to see them work:
+`Main` generates the topology, starts the detection pipeline (an Akka actor), and feeds it from the log collector (and from packet capture when an interface is available). Detections are logged as `ALERT` and `INCIDENT` lines. It runs until interrupted; `--run-seconds N` stops it after N seconds. The dashboard is still a TODO. Two components have `main` methods you can run directly to see them work:
 
 ```bash
 java -cp target/ARES-1.0.0-SNAPSHOT-shaded.jar com.ares.network.NetworkTopologyGenerator
@@ -106,9 +106,11 @@ ARES/
 │   │   ├── java/com/ares/
 │   │   │   ├── Main.java            # Entry point
 │   │   │   ├── event/               # Packet capture, log collection, normalization
+│   │   │   ├── detection/           # Rule, statistical, ML detection and correlation
 │   │   │   └── network/             # Network topology generation
 │   │   └── resources/
 │   │       ├── application.conf     # HOCON configuration
+│   │       ├── rules/               # Signature rule sets (HOCON)
 │   │       └── logback.xml          # Logging configuration
 │   └── test/
 │       ├── java/com/ares/           # JUnit 5 tests mirroring the main packages
