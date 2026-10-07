@@ -30,6 +30,9 @@ public class FeedbackService implements ResponseGuard {
 
     private static final Logger logger = LoggerFactory.getLogger(FeedbackService.class);
 
+    /** Start of the reason recorded on every rollback this service causes; reports use it to spot false positives. */
+    public static final String FALSE_POSITIVE_REASON = "reported as false positive";
+
     /**
      * @param incidentId  the incident reported
      * @param rolledBack  audit records of the rollback
@@ -66,7 +69,7 @@ public class FeedbackService implements ResponseGuard {
     /** Reports the incident as a false positive; usable for incidents the orchestrator has not seen. */
     public Result markFalsePositive(Incident incident, String note) {
         List<ResponseRecord> rolledBack = orchestrator.rollback(incident.incidentId(),
-                "reported as false positive" + (note == null || note.isBlank() ? "" : ": " + note));
+                FALSE_POSITIVE_REASON + (note == null || note.isBlank() ? "" : ": " + note));
         long now = clock.getAsLong();
         List<Suppression> created = new ArrayList<>();
         synchronized (this) {

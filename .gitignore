@@ -1,6 +1,7 @@
 # Build output
 /target/
 /logs/
+/reports/
 
 # Local-only planning and workflow notes
 ares-execution-plan.md
