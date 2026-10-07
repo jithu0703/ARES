@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -140,9 +141,18 @@ public class RiskEngine implements DetectionEngine.Listener {
 
     /** @return per-entity risk, highest first */
     public synchronized List<AssetRisk> assetRisks() {
+        return rollUp(latest.values(), config);
+    }
+
+    /**
+     * Combines assessments into per-entity risk, highest first, treating the incidents that peak at one
+     * entity as independent events: {@code 1 - product(1 - risk_i / 100)}. Assessments without a target are
+     * ignored.
+     */
+    public static List<AssetRisk> rollUp(Collection<RiskAssessment> assessments, RiskConfig config) {
         Map<String, Double> survival = new TreeMap<>(); // product of (1 - risk/100) per entity
         Map<String, List<String>> incidents = new TreeMap<>();
-        for (RiskAssessment a : latest.values()) {
+        for (RiskAssessment a : assessments) {
             if (a.targetEntity().isEmpty()) {
                 continue;
             }
