@@ -64,28 +64,41 @@ public class EntityResolver {
     public Set<String> resolve(Map<String, String> entities) {
         Set<String> keys = new LinkedHashSet<>();
         for (String attribute : LINK_KEYS) {
-            String raw = entities.get(attribute);
-            if (raw == null || raw.isBlank()) {
-                continue;
-            }
-            switch (attribute) {
-                case "srcIp": {
-                    String ip = raw.trim();
-                    String asset = assetByIp.get(ip);
-                    keys.add(asset != null ? "asset:" + asset : "ip:" + ip);
-                    break;
-                }
-                case "host": {
-                    String host = normalizeHost(raw);
-                    String asset = assetByHost.get(host);
-                    keys.add(asset != null ? "asset:" + asset : "host:" + host);
-                    break;
-                }
-                default:
-                    keys.add("user:" + normalizeUser(raw));
+            String key = resolveAttribute(attribute, entities.get(attribute));
+            if (key != null) {
+                keys.add(key);
             }
         }
         return keys;
+    }
+
+    /**
+     * Resolves one attribute value to its canonical key.
+     *
+     * @param attribute one of {@code srcIp}, {@code dstIp}, {@code host}, {@code user}
+     * @return the key, or null when the value is blank or the attribute is not an entity attribute
+     */
+    public String resolveAttribute(String attribute, String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        switch (attribute) {
+            case "srcIp":
+            case "dstIp": {
+                String ip = raw.trim();
+                String asset = assetByIp.get(ip);
+                return asset != null ? "asset:" + asset : "ip:" + ip;
+            }
+            case "host": {
+                String host = normalizeHost(raw);
+                String asset = assetByHost.get(host);
+                return asset != null ? "asset:" + asset : "host:" + host;
+            }
+            case "user":
+                return "user:" + normalizeUser(raw);
+            default:
+                return null;
+        }
     }
 
     /** Lower-cases and drops the domain suffix: {@code APP-01.corp.local} becomes {@code app-01}. */
