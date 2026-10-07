@@ -167,13 +167,18 @@ class ResponseOrchestratorTest {
     }
 
     @Test
-    void networkDevicesAreOffLimits() {
+    void networkDevicesAreNeverIsolatedEvenWhenAnotherPolicyPermitsIt() {
+        List<Policy> policies = new ArrayList<>(PolicyLoader.loadResource("policies/default-policies.conf"));
+        policies.addAll(PolicyLoader.fromConfig(ConfigFactory.parseString(
+                "policies = [{ id = X, effect = PERMIT, priority = 1, actions = [ISOLATE_HOST] }]")));
         assessmentById.put("i1", assessment("i1", RiskLevel.CRITICAL, "asset:fw-1", 0.8, 3));
         Incident i = incident("i1", Severity.CRITICAL, Set.of("asset:fw-1"), Set.of("NET-001"), "203.0.113.5");
-        ResponseOrchestrator o = orchestrator(config());
+        ResponseOrchestrator o = orchestrator(config(), policies);
 
-        assertTrue(o.respond(i, assessmentById.get("i1")).isEmpty());
-        assertEquals(0, o.activeCount());
+        o.respond(i, assessmentById.get("i1"));
+
+        assertFalse(env.isApplied(ActionType.ISOLATE_HOST, "fw-1"));
+        assertTrue(env.isApplied(ActionType.BLOCK_IP, "203.0.113.5")); // the attacker is still blocked
     }
 
     // ---- approval ----

@@ -235,16 +235,26 @@ class PolicyEngineTest {
         Decision d = defaults.evaluate(ctx(RiskLevel.CRITICAL, "asset:srv-1", "SERVER",
                 Set.of(AttackStage.LATERAL_MOVEMENT)));
 
-        assertEquals(Decision.Outcome.ESCALATE, d.outcome());
         assertTrue(d.escalated().contains(ActionType.ISOLATE_HOST));
-        assertTrue(d.permitted().isEmpty());
+        assertFalse(d.permitted().contains(ActionType.ISOLATE_HOST));
+        assertFalse(d.permitted().contains(ActionType.KILL_PROCESS));
     }
 
     @Test
-    void defaultsNeverActOnNetworkDevices() {
+    void defaultsNeverIsolateNetworkDevicesButStillBlockTheAttacker() {
         Decision d = defaults.evaluate(ctx(RiskLevel.CRITICAL, "asset:fw-1", "FIREWALL",
                 Set.of(AttackStage.RECONNAISSANCE)));
 
-        assertEquals(Decision.Outcome.DENY, d.outcome());
+        assertTrue(d.denied().containsAll(Set.of(ActionType.ISOLATE_HOST, ActionType.KILL_PROCESS)));
+        assertFalse(d.permitted().contains(ActionType.ISOLATE_HOST));
+        assertTrue(d.permitted().contains(ActionType.BLOCK_IP));
+    }
+
+    @Test
+    void defaultsBlockTheAttackerWhateverTheVictim() {
+        Decision d = defaults.evaluate(ctx(RiskLevel.HIGH, "asset:db-1", "DATABASE",
+                Set.of(AttackStage.CREDENTIAL_ACCESS)));
+
+        assertTrue(d.permitted().contains(ActionType.BLOCK_IP));
     }
 }

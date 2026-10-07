@@ -6,6 +6,7 @@ import com.ares.risk.RiskLevel;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigException;
 import com.typesafe.config.ConfigFactory;
+import com.typesafe.config.ConfigParseOptions;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -33,9 +34,19 @@ public final class PolicyLoader {
     private PolicyLoader() {
     }
 
-    /** Loads the policies from a classpath resource. */
+    /**
+     * Loads the policies from a classpath resource.
+     *
+     * @throws IllegalArgumentException if the resource is missing, malformed or holds an invalid policy
+     */
     public static List<Policy> loadResource(String resource) {
-        return fromConfig(ConfigFactory.parseResourcesAnySyntax(resource).resolve());
+        try {
+            return fromConfig(ConfigFactory.parseResourcesAnySyntax(resource,
+                    ConfigParseOptions.defaults().setAllowMissing(false)).resolve());
+        } catch (ConfigException.IO | ConfigException.Parse e) {
+            throw new IllegalArgumentException("Cannot read response policies from " + resource + ": "
+                    + e.getMessage(), e);
+        }
     }
 
     /** @param root a config with a {@code policies} list; a missing list yields no policies */

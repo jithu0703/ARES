@@ -18,6 +18,14 @@ import com.ares.graph.BayesianLinker;
 import com.ares.graph.GraphConfig;
 import com.ares.graph.LinkingConfig;
 import com.ares.network.NetworkTopologyGenerator;
+import com.ares.response.FeedbackConfig;
+import com.ares.response.FeedbackService;
+import com.ares.response.PolicyEngine;
+import com.ares.response.PolicyLoader;
+import com.ares.response.ResponseConfig;
+import com.ares.response.ResponseOrchestrator;
+import com.ares.response.action.ActionCatalog;
+import com.ares.response.action.SimulatedEnvironment;
 import com.ares.risk.AssetInventory;
 import com.ares.risk.RiskAssessment;
 import com.ares.risk.RiskConfig;
@@ -28,7 +36,10 @@ import com.typesafe.config.ConfigFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -64,10 +75,28 @@ public class Main {
                 AssetInventory.fromTopology(topology, riskConfig), VulnerabilityCatalog.load(), riskConfig,
                 Main::logRisk);
 
+        // Autonomous response: policies decide, simulated actions act. Registered after the risk engine, whose
+        // assessments it reads. The feedback service hooks itself into the orchestrator as a veto.
+        ResponseConfig responseConfig = ResponseConfig.load();
+        ResponseOrchestrator responder = new ResponseOrchestrator(
+                new PolicyEngine(PolicyLoader.loadResource(responseConfig.policiesResource())),
+                ActionCatalog.simulated(new SimulatedEnvironment()), GraphConfig.load(),
+                AssetInventory.fromTopology(topology, riskConfig), resolver, responseConfig,
+                riskEngine::assessmentOf, List.of(), System::currentTimeMillis, r -> { });
+        new FeedbackService(responder, FeedbackConfig.load(), System::currentTimeMillis); // the dashboard will drive it
+        ScheduledExecutorService expiry = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "response-expiry");
+            t.setDaemon(true);
+            return t;
+        });
+        expiry.scheduleWithFixedDelay(responder::sweep, 30, 30, TimeUnit.SECONDS);
+        logger.info("Autonomous response {} ({})", responseConfig.enabled() ? "enabled" : "disabled",
+                responseConfig.dryRun() ? "dry run" : "simulated actions");
+
         // Detection engine, hosted in an actor so every detector is driven from a single thread
         ActorSystem<DetectionPipeline.Command> system = ActorSystem.create(
                 DetectionPipeline.create(DetectionConfig.load(), resolver,
-                        new CompositeListener(new LoggingListener(), graphBuilder, riskEngine)), "ares");
+                        new CompositeListener(new LoggingListener(), graphBuilder, riskEngine, responder)), "ares");
         NormalizationService normalizer = new NormalizationService();
 
         // Event collection
@@ -96,6 +125,7 @@ public class Main {
                 return;
             }
             logger.info("Shutting down ARES");
+            expiry.shutdownNow();
             logCollector.stop();
             if (packetAgent != null) {
                 packetAgent.stop();
