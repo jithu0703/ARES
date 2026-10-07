@@ -5,6 +5,9 @@ import com.typesafe.config.ConfigFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -19,6 +22,9 @@ public class SystemLogCollector implements Runnable {
     private static final Logger logger = LoggerFactory.getLogger(SystemLogCollector.class);
     private final Config config;
     private final BlockingQueue<LogEvent> logQueue;
+    private static final String[] WINDOWS_HOSTS = {"dc-01", "ws-user-01", "ws-user-02", "app-server-01", "db-server-01"};
+    private static final String[] USERS = {"alice", "bob", "carol", "dave", "svc-backup", "administrator"};
+
     private volatile boolean running = false;
     private Thread collectionThread;
 
@@ -91,9 +97,20 @@ public class SystemLogCollector implements Runnable {
         // left every Windows event with a bogus level and no usable severity signal.
         String level = windowsEventLevel(eventId);
 
-        String message = String.format("Simulated %s event from source %s with ID %d", eventType, provider, eventId);
+        String host = WINDOWS_HOSTS[(int) (Math.random() * WINDOWS_HOSTS.length)];
+        String user = USERS[(int) (Math.random() * USERS.length)];
+        String srcIp = randomInternalIp();
 
-        LogEvent event = new LogEvent(timestamp, "Windows Event Log", eventType, level, String.valueOf(eventId), message);
+        String message = String.format("Simulated %s event from source %s with ID %d on %s user=%s from %s",
+                eventType, provider, eventId, host, user, srcIp);
+
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("host", host);
+        fields.put("user", user);
+        fields.put("srcIp", srcIp);
+
+        LogEvent event = new LogEvent(timestamp, "Windows Event Log", eventType, level, String.valueOf(eventId),
+                message, fields);
         try {
             if (!logQueue.offer(event)) {
                 logger.warn("Log queue full, dropping Windows event log entry");
@@ -129,6 +146,16 @@ public class SystemLogCollector implements Runnable {
         String hostname = hostnames[(int) (Math.random() * hostnames.length)];
         String message = messages[(int) (Math.random() * messages.length)];
 
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("host", hostname);
+        if (message.startsWith("Failed password") || message.startsWith("User login")) {
+            String user = USERS[(int) (Math.random() * USERS.length)];
+            String srcIp = randomInternalIp();
+            fields.put("user", user);
+            fields.put("srcIp", srcIp);
+            message = message + " for " + "user=" + user + " from " + srcIp;
+        }
+
         // Simulate RFC 3164 or RFC 5424 syslog format
         String syslogMessage = String.format("<%d>%s %s %s: %s",
                 facilityCode(facility) * 8 + severityCode(severity),
@@ -137,7 +164,7 @@ public class SystemLogCollector implements Runnable {
                 severity,
                 message);
 
-        LogEvent event = new LogEvent(timestamp, "Syslog", facility, severity, "-1", syslogMessage);
+        LogEvent event = new LogEvent(timestamp, "Syslog", facility, severity, "-1", syslogMessage, fields);
         try {
             if (!logQueue.offer(event)) {
                 logger.warn("Log queue full, dropping syslog entry");
@@ -166,6 +193,10 @@ public class SystemLogCollector implements Runnable {
             default:
                 return "Information";
         }
+    }
+
+    private static String randomInternalIp() {
+        return "10.0." + (int) (Math.random() * 4) + "." + (1 + (int) (Math.random() * 254));
     }
 
     private int facilityCode(String facility) {
@@ -233,9 +264,19 @@ public class SystemLogCollector implements Runnable {
         private final String severityOrEventLevel; // For Syslog: severity, for Windows: Event level
         private final String eventId; // Event ID
         private final String message; // The log message
+        // Structured entity fields (host, user, srcIp) when the source provides them
+        private final Map<String, String> fields;
 
         public LogEvent(long timestamp, String source, String facilityOrLogType,
                        String severityOrEventLevel, String eventId, String message) {
+            this(timestamp, source, facilityOrLogType, severityOrEventLevel, eventId, message,
+                    Collections.emptyMap());
+        }
+
+        public LogEvent(long timestamp, String source, String facilityOrLogType,
+                       String severityOrEventLevel, String eventId, String message,
+                       Map<String, String> fields) {
+            this.fields = fields == null ? Collections.emptyMap() : Map.copyOf(fields);
             this.timestamp = timestamp;
             this.source = source;
             this.facilityOrLogType = facilityOrLogType;
@@ -250,6 +291,7 @@ public class SystemLogCollector implements Runnable {
         public String getSeverityOrEventLevel() { return severityOrEventLevel; }
         public String getEventId() { return eventId; }
         public String getMessage() { return message; }
+        public Map<String, String> getFields() { return fields; }
 
         @Override
         public String toString() {

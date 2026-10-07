@@ -4,10 +4,17 @@ import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.pcap4j.packet.IcmpV4CommonPacket;
+import org.pcap4j.packet.IpV4Packet;
+import org.pcap4j.packet.IpV6Packet;
 import org.pcap4j.packet.Packet;
+import org.pcap4j.packet.TcpPacket;
+import org.pcap4j.packet.UdpPacket;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Normalizes disparate event formats (packet events, log events) into a common format.
@@ -17,6 +24,11 @@ public class NormalizationService {
 
     private static final Logger logger = LoggerFactory.getLogger(NormalizationService.class);
     private final Config config;
+
+    private static final Pattern USER_PATTERN = Pattern.compile("\\buser=([\\w.\\-\\\\$]+)");
+    private static final Pattern SRC_IP_PATTERN = Pattern.compile("\\bfrom (\\d{1,3}(?:\\.\\d{1,3}){3})\\b");
+    private static final Pattern SYSLOG_HOST_PATTERN = Pattern.compile("^<\\d+>(\\S+)\\s");
+    private static final Pattern WINDOWS_HOST_PATTERN = Pattern.compile("\\bon (\\S+) user=");
 
     // Common Event Format (CEF) like structure
     public static class NormalizedEvent {
@@ -74,10 +86,9 @@ public class NormalizationService {
         attributes.put("packetLength", packetEvent.getPacket().length());
         attributes.put("packetDataAvailable", true);
 
-        // Try to extract some basic info if possible
+        // Hand-built or truncated packets may lack some layers; whatever is present is extracted
         try {
-            // In a full implementation, we would parse Ethernet, IP, TCP/UDP headers
-            // For now, we'll just note that we have a packet
+            extractPacketHeaders(packetEvent.getPacket(), attributes);
             attributes.put("hasPacketData", true);
         } catch (Exception e) {
             logger.debug("Could not parse packet details", e);
@@ -111,6 +122,7 @@ public class NormalizationService {
         attributes.put("facilityOrLogType", logEvent.getFacilityOrLogType());
         attributes.put("severityOrEventLevel", logEvent.getSeverityOrEventLevel());
         attributes.put("eventId", logEvent.getEventId());
+        attributes.putAll(extractLogEntities(logEvent));
 
         // Determine normalized severity based on source
         String severity = determineLogSeverity(logEvent.getSource(), logEvent.getSeverityOrEventLevel(), logEvent.getMessage());
@@ -125,6 +137,66 @@ public class NormalizationService {
                 attributes,
                 logEvent.getMessage()
         );
+    }
+
+    /**
+     * Adds srcIp/dstIp/srcPort/dstPort/protocol (and TCP SYN/ACK flags) when the
+     * corresponding layers are present. Absent layers simply leave their keys unset.
+     */
+    private void extractPacketHeaders(Packet packet, Map<String, Object> attributes) {
+        IpV4Packet ipv4 = packet.get(IpV4Packet.class);
+        IpV6Packet ipv6 = ipv4 == null ? packet.get(IpV6Packet.class) : null;
+        if (ipv4 != null) {
+            attributes.put("srcIp", ipv4.getHeader().getSrcAddr().getHostAddress());
+            attributes.put("dstIp", ipv4.getHeader().getDstAddr().getHostAddress());
+        } else if (ipv6 != null) {
+            attributes.put("srcIp", ipv6.getHeader().getSrcAddr().getHostAddress());
+            attributes.put("dstIp", ipv6.getHeader().getDstAddr().getHostAddress());
+        }
+
+        TcpPacket tcp = packet.get(TcpPacket.class);
+        UdpPacket udp = packet.get(UdpPacket.class);
+        if (tcp != null) {
+            attributes.put("protocol", "TCP");
+            attributes.put("srcPort", tcp.getHeader().getSrcPort().valueAsInt());
+            attributes.put("dstPort", tcp.getHeader().getDstPort().valueAsInt());
+            attributes.put("tcpSyn", tcp.getHeader().getSyn());
+            attributes.put("tcpAck", tcp.getHeader().getAck());
+        } else if (udp != null) {
+            attributes.put("protocol", "UDP");
+            attributes.put("srcPort", udp.getHeader().getSrcPort().valueAsInt());
+            attributes.put("dstPort", udp.getHeader().getDstPort().valueAsInt());
+        } else if (packet.contains(IcmpV4CommonPacket.class)) {
+            attributes.put("protocol", "ICMP");
+        } else if (ipv4 != null || ipv6 != null) {
+            attributes.put("protocol", "OTHER");
+        }
+    }
+
+    /**
+     * Resolves host/user/srcIp for a log event. Structured fields supplied by the
+     * collector win; otherwise they are recovered from the message text.
+     */
+    private Map<String, String> extractLogEntities(SystemLogCollector.LogEvent logEvent) {
+        Map<String, String> entities = new HashMap<>();
+        String message = logEvent.getMessage() == null ? "" : logEvent.getMessage();
+
+        Matcher m = USER_PATTERN.matcher(message);
+        if (m.find()) {
+            entities.put("user", m.group(1));
+        }
+        m = SRC_IP_PATTERN.matcher(message);
+        if (m.find()) {
+            entities.put("srcIp", m.group(1));
+        }
+        m = "syslog".equals(canonicalSource(logEvent.getSource()))
+                ? SYSLOG_HOST_PATTERN.matcher(message) : WINDOWS_HOST_PATTERN.matcher(message);
+        if (m.find()) {
+            entities.put("host", m.group(1));
+        }
+
+        entities.putAll(logEvent.getFields());
+        return entities;
     }
 
     private String determinePacketSeverity(Packet packet) {
