@@ -36,9 +36,9 @@ The project is organized into milestones, each delivering a set of capabilities.
 | Networking | Netty 4.1.82.Final | Declared, unused |
 | Dependency Injection | Google Guice 5.1.0 | Declared, unused |
 | Crypto | Bouncy Castle 1.76 | Declared, unused |
-| UI | JavaFX 17.0.1 | Yes (dashboard; `javafx-web` and `javafx-fxml` are declared but unused) |
+| UI | JavaFX 17.0.1 | Yes (dashboard) |
 
-> Integration testing with Testcontainers is planned for Milestone 7; the dependency will be added alongside the first test that needs it.
+> Integration tests run the real pipeline in-process (`com.ares.integration`); Testcontainers is not used because ARES has no external services. Opt-in: `mvn test -Pperf` (throughput/latency profile) and `mvn verify -Psmoke` (runs the packaged JAR).
 
 ## Current Status
 
@@ -50,7 +50,8 @@ The project is organized into milestones, each delivering a set of capabilities.
 | 4 | Attack Graph Construction & Risk Assessment | Completed |
 | 5 | Autonomous Response System | Completed |
 | 6 | Visualization & Reporting | Completed |
-| 7–8 | Integration testing, advanced features | Not Started |
+| 7 | Full System Integration Testing | Completed |
+| 8 | Advanced features | Not Started |
 
 ## Getting Started
 

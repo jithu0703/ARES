@@ -18,6 +18,8 @@
         <maven.compiler.target>17</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <javafx.version>17.0.1</javafx.version>
+        <!-- JUnit tags left out of a plain `mvn test`; profiles "perf" and "smoke" bring them back -->
+        <ares.test.excludedGroups>perf,smoke</ares.test.excludedGroups>
         <akka.version>2.8.0</akka.version>
         <deeplearning4j.version>1.0.0-beta7</deeplearning4j.version>
         <tinkergraph.version>3.6.3</tinkergraph.version>
@@ -38,16 +40,6 @@
         <dependency>
             <groupId>org.openjfx</groupId>
             <artifactId>javafx-controls</artifactId>
-            <version>${javafx.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.openjfx</groupId>
-            <artifactId>javafx-fxml</artifactId>
-            <version>${javafx.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.openjfx</groupId>
-            <artifactId>javafx-web</artifactId>
             <version>${javafx.version}</version>
         </dependency>
 
@@ -184,9 +176,10 @@
           Testing. These were listed in the docs and had version properties
           declared, but the dependencies themselves were never added, so
           `mvn test` silently ran zero tests.
-          Testcontainers is deliberately NOT declared yet: nothing needs a
-          container. Add it (and a Docker prerequisite note) alongside the
-          first integration test that does.
+          Testcontainers is deliberately NOT declared: ARES has no external
+          services (in-memory graph, simulated environment and collectors), so
+          nothing needs a container. Add it, with a Docker prerequisite note,
+          alongside the first integration test that does.
         -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
@@ -241,6 +234,8 @@
                 <version>3.1.2</version>
                 <configuration>
                     <useModulePath>false</useModulePath>
+                    <!-- perf and smoke tests are opt-in: see the "perf" and "smoke" profiles -->
+                    <excludedGroups>${ares.test.excludedGroups}</excludedGroups>
                 </configuration>
             </plugin>
 
@@ -306,4 +301,38 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <!-- mvn test -Pperf -Dtest=PipelinePerformanceTest : throughput and latency profile, writes target/perf-report.txt -->
+        <profile>
+            <id>perf</id>
+            <properties>
+                <ares.test.excludedGroups>smoke</ares.test.excludedGroups>
+            </properties>
+        </profile>
+        <!-- mvn verify -Psmoke : after packaging, runs the shaded JAR in demo mode and checks it exits cleanly -->
+        <profile>
+            <id>smoke</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>packaged-jar-smoke</id>
+                                <phase>integration-test</phase>
+                                <goals>
+                                    <goal>test</goal>
+                                </goals>
+                                <configuration>
+                                    <excludedGroups>perf</excludedGroups>
+                                    <groups>smoke</groups>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>
