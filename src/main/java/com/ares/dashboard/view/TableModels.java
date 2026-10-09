@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -92,6 +93,17 @@ public final class TableModels {
             rows.add(new ResponseRow(r.recordId(), r.incidentId(), r.type(), r.target(), r.status(), r.detail(),
                     time(r.timestamp(), zone), pending.containsKey(r.recordId())));
         }
+        return rows;
+    }
+
+    /** @return every response state change, newest first; history rows are never actionable */
+    public static List<ResponseRow> audit(DashboardSnapshot s, ZoneId zone) {
+        List<ResponseRow> rows = new ArrayList<>();
+        for (ResponseRecord r : s.audit()) {
+            rows.add(new ResponseRow(r.recordId(), r.incidentId(), r.type(), r.target(), r.status(), r.detail(),
+                    time(r.timestamp(), zone), false));
+        }
+        Collections.reverse(rows);
         return rows;
     }
 }

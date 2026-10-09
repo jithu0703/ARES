@@ -169,6 +169,26 @@ class ViewModelsTest {
     }
 
     @Test
+    void aFailedRollbackLeavesTheActionInEffect() {
+        intrusion();
+        store.recordResponse(response("r1", ActionType.BLOCK_IP, "203.0.113.9", Status.EXECUTED));
+        store.recordResponse(response("r1", ActionType.BLOCK_IP, "203.0.113.9", Status.ROLLBACK_FAILED));
+
+        assertTrue(model.view(store.snapshot()).externals().get(0).blocked());
+    }
+
+    @Test
+    void auditRowsAreNewestFirstAndNeverPending() {
+        store.recordResponse(response("r1", ActionType.ISOLATE_HOST, "db-1", Status.PENDING_APPROVAL));
+        store.recordResponse(response("r1", ActionType.ISOLATE_HOST, "db-1", Status.EXECUTED));
+
+        List<ResponseRow> audit = TableModels.audit(store.snapshot(), ZoneOffset.UTC);
+
+        assertEquals(List.of(Status.EXECUTED, Status.PENDING_APPROVAL), audit.stream().map(ResponseRow::status).toList());
+        assertTrue(audit.stream().noneMatch(ResponseRow::pending));
+    }
+
+    @Test
     void emptyTopologyIsHandled() {
         TopologyViewModel empty = new TopologyViewModel(Map.of(), new ForceLayout(LayoutConfig.load(), 1));
 

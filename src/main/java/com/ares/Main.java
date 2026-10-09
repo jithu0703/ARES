@@ -1,6 +1,13 @@
 package com.ares;
 
 import akka.actor.typed.ActorSystem;
+import com.ares.dashboard.DashboardConfig;
+import com.ares.dashboard.DashboardContext;
+import com.ares.dashboard.state.DashboardStore;
+import com.ares.dashboard.ui.DashboardLauncher;
+import com.ares.dashboard.view.ForceLayout;
+import com.ares.dashboard.view.LayoutConfig;
+import com.ares.dashboard.view.TopologyViewModel;
 import com.ares.detection.Alert;
 import com.ares.detection.CompositeListener;
 import com.ares.detection.DetectionConfig;
@@ -36,19 +43,22 @@ import com.typesafe.config.ConfigFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.ZoneId;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * Main entry point for the ARES platform.
  * Initializes the system and starts the simulation and processing pipelines.
  *
  * <p>Runs until interrupted (Ctrl+C), or for {@code --run-seconds N} seconds, which is handy for smoke
- * tests of the packaged JAR.
+ * tests of the packaged JAR. {@code --ui} opens the JavaFX dashboard; closing its window stops ARES.
  */
 public class Main {
 
@@ -61,6 +71,7 @@ public class Main {
         Config config = ConfigFactory.load();
         logger.info("Configuration loaded: {}", config.getString("ares.network.topology.servers") + " servers configured");
         long runSeconds = parseRunSeconds(args);
+        boolean ui = Arrays.asList(args).contains("--ui");
 
         // Network simulation: the topology doubles as the asset inventory for entity resolution and risk
         Map<String, Object> topology = new NetworkTopologyGenerator().generateTopology();
@@ -70,10 +81,20 @@ public class Main {
         RiskConfig riskConfig = RiskConfig.load();
         AttackGraph graph = new AttackGraph();
         AttackGraphBuilder graphBuilder = new AttackGraphBuilder(graph, GraphConfig.load(), resolver);
-        RiskEngine riskEngine = new RiskEngine(graph,
-                new AttackPathFinder(new BayesianLinker(LinkingConfig.load())),
+        AttackPathFinder pathFinder = new AttackPathFinder(new BayesianLinker(LinkingConfig.load()));
+
+        // Dashboard state: fed by detection, risk and response. The risk sink runs on the actor thread, which
+        // owns the graph, so that is where each assessment's attack path is captured for the store.
+        DashboardConfig dashboardConfig = DashboardConfig.load();
+        DashboardStore store = new DashboardStore(dashboardConfig, riskConfig);
+        Consumer<RiskAssessment> storeRisk = store.riskSink(id -> pathFinder.bestPathForIncident(graph, id));
+
+        RiskEngine riskEngine = new RiskEngine(graph, pathFinder,
                 AssetInventory.fromTopology(topology, riskConfig), VulnerabilityCatalog.load(), riskConfig,
-                Main::logRisk);
+                a -> {
+                    logRisk(a);
+                    storeRisk.accept(a);
+                });
 
         // Autonomous response: policies decide, simulated actions act. Registered after the risk engine, whose
         // assessments it reads. The feedback service hooks itself into the orchestrator as a veto.
@@ -82,7 +103,7 @@ public class Main {
                 new PolicyEngine(PolicyLoader.loadResource(responseConfig.policiesResource())),
                 ActionCatalog.simulated(new SimulatedEnvironment()), GraphConfig.load(),
                 AssetInventory.fromTopology(topology, riskConfig), resolver, responseConfig,
-                riskEngine::assessmentOf, List.of(), System::currentTimeMillis, r -> { });
+                riskEngine::assessmentOf, List.of(), System::currentTimeMillis, store::recordResponse);
         new FeedbackService(responder, FeedbackConfig.load(), System::currentTimeMillis); // the dashboard will drive it
         ScheduledExecutorService expiry = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "response-expiry");
@@ -96,7 +117,7 @@ public class Main {
         // Detection engine, hosted in an actor so every detector is driven from a single thread
         ActorSystem<DetectionPipeline.Command> system = ActorSystem.create(
                 DetectionPipeline.create(DetectionConfig.load(), resolver,
-                        new CompositeListener(new LoggingListener(), graphBuilder, riskEngine, responder)), "ares");
+                        new CompositeListener(new LoggingListener(), graphBuilder, store, riskEngine, responder)), "ares");
         NormalizationService normalizer = new NormalizationService();
 
         // Event collection
@@ -117,14 +138,13 @@ public class Main {
             }
         });
 
-        // TODO: Start dashboard
-
         AtomicBoolean stopped = new AtomicBoolean();
         Runnable shutdown = () -> {
             if (!stopped.compareAndSet(false, true)) {
                 return;
             }
             logger.info("Shutting down ARES");
+            DashboardLauncher.stop();
             expiry.shutdownNow();
             logCollector.stop();
             if (packetAgent != null) {
@@ -138,6 +158,13 @@ public class Main {
             system.terminate();
         };
         Runtime.getRuntime().addShutdownHook(new Thread(shutdown, "ares-shutdown"));
+
+        if (ui) {
+            TopologyViewModel topologyView = new TopologyViewModel(topology, new ForceLayout(LayoutConfig.load(), 42));
+            DashboardLauncher.start(new DashboardContext(store, dashboardConfig, topologyView, ZoneId.systemDefault(),
+                    shutdown));
+            logger.info("Dashboard started");
+        }
 
         logger.info("ARES initialization complete. System ready.");
 

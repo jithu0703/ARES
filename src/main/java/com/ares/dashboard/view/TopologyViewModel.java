@@ -114,7 +114,8 @@ public class TopologyViewModel {
         Set<String> isolated = new LinkedHashSet<>();
         Set<String> blocked = new LinkedHashSet<>();
         for (ResponseRecord r : snapshot.responses()) { // latest state per attempt
-            if (r.status() == ResponseRecord.Status.EXECUTED) {
+            // a failed rollback leaves the action in effect
+            if (r.status() == ResponseRecord.Status.EXECUTED || r.status() == ResponseRecord.Status.ROLLBACK_FAILED) {
                 if (r.type() == ActionType.ISOLATE_HOST) {
                     isolated.add(r.target());
                 } else if (r.type() == ActionType.BLOCK_IP) {
