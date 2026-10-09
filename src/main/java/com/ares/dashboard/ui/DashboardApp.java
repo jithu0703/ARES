@@ -26,7 +26,8 @@ import java.util.Objects;
 /**
  * The dashboard window: a status header over five tabs. Every {@code refreshIntervalMs} it checks the store's
  * version and, only if something changed, takes one snapshot and hands it to every tab. All of this runs on the
- * FX thread and only reads the store, so the detection actor is never held up by the UI.
+ * FX thread and only reads the store, so the detection actor is never held up by the UI. Operator actions run on
+ * the {@link OperatorConsole}'s worker thread and report back in the status bar.
  *
  * <p>Start it through {@link DashboardLauncher}, never directly.
  */
@@ -43,17 +44,21 @@ public class DashboardApp extends Application {
     private List<DashboardPane> panes;
     private Label stats;
     private Timeline refresher;
+    private OperatorConsole console;
     private long shownVersion = -1;
 
     @Override
     public void start(Stage stage) {
         ctx = DashboardLauncher.context();
 
+        String css = Objects.requireNonNull(DashboardApp.class.getResource("/dashboard/dashboard.css")).toExternalForm();
+        console = new OperatorConsole(ctx.actions(), this::refresh, css);
+
         TopologyPane topology = new TopologyPane(ctx.topology());
         AlertsPane alerts = new AlertsPane(ctx.zone());
-        IncidentsPane incidents = new IncidentsPane(ctx.zone());
+        IncidentsPane incidents = new IncidentsPane(ctx.zone(), console);
         AttackPathPane paths = new AttackPathPane(ctx.zone());
-        ResponsePane responses = new ResponsePane(ctx.zone());
+        ResponsePane responses = new ResponsePane(ctx.zone(), console);
         panes = List.of(topology, alerts, incidents, paths, responses);
 
         TabPane tabs = new TabPane(
@@ -78,9 +83,10 @@ public class DashboardApp extends Application {
 
         BorderPane root = new BorderPane(tabs);
         root.setTop(header);
+        root.setBottom(console.statusBar());
         Scene scene = new Scene(root, 1280, 800);
-        scene.getStylesheets().add(Objects.requireNonNull(
-                DashboardApp.class.getResource("/dashboard/dashboard.css")).toExternalForm());
+        scene.getStylesheets().add(css);
+        console.setOwner(stage);
 
         stage.setTitle("ARES Dashboard");
         stage.setScene(scene);
@@ -115,6 +121,9 @@ public class DashboardApp extends Application {
     public void stop() {
         if (refresher != null) {
             refresher.stop();
+        }
+        if (console != null) {
+            console.shutdown();
         }
         if (ctx != null) {
             ctx.onClose().run();

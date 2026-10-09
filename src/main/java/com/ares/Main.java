@@ -3,6 +3,7 @@ package com.ares;
 import akka.actor.typed.ActorSystem;
 import com.ares.dashboard.DashboardConfig;
 import com.ares.dashboard.DashboardContext;
+import com.ares.dashboard.control.OperatorActions;
 import com.ares.dashboard.state.DashboardStore;
 import com.ares.dashboard.ui.DashboardLauncher;
 import com.ares.dashboard.view.ForceLayout;
@@ -25,6 +26,9 @@ import com.ares.graph.BayesianLinker;
 import com.ares.graph.GraphConfig;
 import com.ares.graph.LinkingConfig;
 import com.ares.network.NetworkTopologyGenerator;
+import com.ares.report.IncidentReportBuilder;
+import com.ares.report.ReportConfig;
+import com.ares.report.ReportService;
 import com.ares.response.FeedbackConfig;
 import com.ares.response.FeedbackService;
 import com.ares.response.PolicyEngine;
@@ -82,6 +86,7 @@ public class Main {
         AttackGraph graph = new AttackGraph();
         AttackGraphBuilder graphBuilder = new AttackGraphBuilder(graph, GraphConfig.load(), resolver);
         AttackPathFinder pathFinder = new AttackPathFinder(new BayesianLinker(LinkingConfig.load()));
+        AssetInventory inventory = AssetInventory.fromTopology(topology, riskConfig);
 
         // Dashboard state: fed by detection, risk and response. The risk sink runs on the actor thread, which
         // owns the graph, so that is where each assessment's attack path is captured for the store.
@@ -90,7 +95,7 @@ public class Main {
         Consumer<RiskAssessment> storeRisk = store.riskSink(id -> pathFinder.bestPathForIncident(graph, id));
 
         RiskEngine riskEngine = new RiskEngine(graph, pathFinder,
-                AssetInventory.fromTopology(topology, riskConfig), VulnerabilityCatalog.load(), riskConfig,
+                inventory, VulnerabilityCatalog.load(), riskConfig,
                 a -> {
                     logRisk(a);
                     storeRisk.accept(a);
@@ -102,9 +107,9 @@ public class Main {
         ResponseOrchestrator responder = new ResponseOrchestrator(
                 new PolicyEngine(PolicyLoader.loadResource(responseConfig.policiesResource())),
                 ActionCatalog.simulated(new SimulatedEnvironment()), GraphConfig.load(),
-                AssetInventory.fromTopology(topology, riskConfig), resolver, responseConfig,
+                inventory, resolver, responseConfig,
                 riskEngine::assessmentOf, List.of(), System::currentTimeMillis, store::recordResponse);
-        new FeedbackService(responder, FeedbackConfig.load(), System::currentTimeMillis); // the dashboard will drive it
+        FeedbackService feedback = new FeedbackService(responder, FeedbackConfig.load(), System::currentTimeMillis);
         ScheduledExecutorService expiry = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "response-expiry");
             t.setDaemon(true);
@@ -161,8 +166,13 @@ public class Main {
 
         if (ui) {
             TopologyViewModel topologyView = new TopologyViewModel(topology, new ForceLayout(LayoutConfig.load(), 42));
-            DashboardLauncher.start(new DashboardContext(store, dashboardConfig, topologyView, ZoneId.systemDefault(),
-                    shutdown));
+            ReportConfig reportConfig = ReportConfig.load();
+            ReportService reports = new ReportService(store, new IncidentReportBuilder(inventory), reportConfig,
+                    System::currentTimeMillis);
+            OperatorActions actions = new OperatorActions(responder, feedback, reports, reportConfig.directory(),
+                    ZoneId.systemDefault());
+            DashboardLauncher.start(new DashboardContext(store, dashboardConfig, topologyView, actions,
+                    ZoneId.systemDefault(), shutdown));
             logger.info("Dashboard started");
         }
 

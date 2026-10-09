@@ -24,6 +24,7 @@ public final class Palette {
     public static final String LINK = "#4a505b";
     public static final String ATTACK = "#ff5c5c";
     public static final String EXTERNAL = "#c678dd";
+    public static final String SUCCESS = "#98c379";
 
     private static final String OK = "#5c9ded";
     private static final String LOW = "#98c379";

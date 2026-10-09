@@ -4,16 +4,25 @@ import com.ares.dashboard.state.DashboardSnapshot;
 import com.ares.dashboard.view.Palette;
 import com.ares.dashboard.view.TableModels;
 import com.ares.dashboard.view.TableModels.ResponseRow;
+import javafx.beans.binding.Bindings;
+import javafx.beans.binding.BooleanBinding;
 import javafx.geometry.Orientation;
+import javafx.geometry.Pos;
 import javafx.scene.Node;
+import javafx.scene.control.Button;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.VBox;
 
 import java.time.ZoneId;
 import java.util.List;
 
-/** Response actions (latest state per attempt, newest first) above the full audit trail. */
+/**
+ * Response actions (latest state per attempt, newest first) above the full audit trail. The toolbar approves or
+ * rejects the selected action while it is awaiting approval.
+ */
 final class ResponsePane implements DashboardApp.DashboardPane {
 
     private final ZoneId zone;
@@ -21,14 +30,33 @@ final class ResponsePane implements DashboardApp.DashboardPane {
     private final TableView<ResponseRow> audit = Tables.table("No audit entries yet");
     private final SplitPane root;
 
-    ResponsePane(ZoneId zone) {
+    ResponsePane(ZoneId zone, OperatorConsole console) {
         this.zone = zone;
         actions.getColumns().addAll(columns());
         actions.getColumns().add(Tables.column("Awaiting approval", r -> r.pending() ? "yes" : "", 110));
         audit.getColumns().addAll(columns());
 
-        root = new SplitPane(IncidentsPane.section("Response actions", actions),
-                IncidentsPane.section("Audit trail", audit));
+        BooleanBinding notPending = Bindings.createBooleanBinding(() -> {
+            ResponseRow r = selectedAction();
+            return console.busy().get() || r == null || !r.pending();
+        }, console.busy(), actions.getSelectionModel().selectedItemProperty());
+        Button approve = IncidentsPane.button("Approve", notPending, () -> {
+            ResponseRow r = selectedAction();
+            if (console.confirm("Approve", "Run " + r.type() + " on " + r.target() + "?",
+                    "Incident " + r.incidentId() + ". " + r.detail())) {
+                console.run("Approving " + r.type() + " on " + r.target(), a -> a.approve(r.recordId()));
+            }
+        });
+        Button reject = IncidentsPane.button("Reject", notPending, () -> {
+            ResponseRow r = selectedAction();
+            console.run("Rejecting " + r.type() + " on " + r.target(), a -> a.reject(r.recordId()));
+        });
+        HBox toolbar = new HBox(8, approve, reject);
+        toolbar.setAlignment(Pos.CENTER_LEFT);
+
+        VBox top = IncidentsPane.section("Response actions", actions);
+        top.getChildren().add(1, toolbar);
+        root = new SplitPane(top, IncidentsPane.section("Audit trail", audit));
         root.setOrientation(Orientation.VERTICAL);
         root.setDividerPositions(0.55);
     }

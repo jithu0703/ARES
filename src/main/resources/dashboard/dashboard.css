@@ -1,6 +1,7 @@
 /* ARES dashboard: Modena re-based on a dark palette (colours mirror com.ares.dashboard.view.Palette). */
 
-.root {
+/* .dialog-pane: dialogs are separate scenes whose root does not carry the .root class */
+.root, .dialog-pane {
     -fx-base: #2b2f36;
     -fx-background: #1e2127;
     -fx-control-inner-background: #262a31;
@@ -8,6 +9,7 @@
     -fx-accent: #3d6ea8;
     -fx-focus-color: #5c9ded;
     -fx-faint-focus-color: transparent;
+    -fx-selection-bar-non-focused: #34445a;
     -fx-font-size: 12px;
 }
 
@@ -54,4 +56,9 @@
 
 .table-view .placeholder .label {
     -fx-text-fill: #8b929e;
+}
+
+.status-bar {
+    -fx-background-color: #16181d;
+    -fx-border-color: #3a3f48 transparent transparent transparent;
 }
