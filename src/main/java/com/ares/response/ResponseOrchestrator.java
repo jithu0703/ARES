@@ -347,12 +347,16 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
                 for (Alert a : incident.alerts()) {
                     String ip = a.entities().get("srcIp");
                     String key = resolver.resolveAttribute("srcIp", ip);
-                    if (key != null && key.startsWith("ip:")) {
-                        out.add(ip.trim());
+                    String blockable = key != null && key.startsWith("ip:") ? TargetAddress.blockable(ip) : null;
+                    if (blockable != null) {
+                        out.add(blockable);
                     }
                 }
                 if ("ip".equals(ctx.targetKind())) {
-                    out.add(valueOf(ctx.targetEntity()));
+                    String blockable = TargetAddress.blockable(valueOf(ctx.targetEntity()));
+                    if (blockable != null) {
+                        out.add(blockable);
+                    }
                 }
             }
             case ISOLATE_HOST, KILL_PROCESS -> {

@@ -7,6 +7,9 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * A single predicate over one field of a normalized event.
  *
@@ -15,6 +18,13 @@ import java.util.regex.Pattern;
  * A missing field fails every operator except {@code ne} (not-equal) and {@code exists = false}.
  */
 public final class Condition {
+
+    private static final Logger logger = LoggerFactory.getLogger(Condition.class);
+
+    /** Longest text a regex condition looks at; event text is attacker-controlled and may be arbitrarily long. */
+    static final int REGEX_MAX_INPUT = 8192;
+    /** Character reads one regex match may spend; a pattern that backtracks past this is treated as not matching. */
+    static final int REGEX_MAX_STEPS = 2_000_000;
 
     public enum Op {
         EQ, NE, CONTAINS, REGEX, GT, GTE, LT, LTE, IN, EXISTS;
@@ -74,7 +84,7 @@ public final class Condition {
                 return actual.toString().toLowerCase(Locale.ROOT)
                         .contains(String.valueOf(value).toLowerCase(Locale.ROOT));
             case REGEX:
-                return pattern.matcher(actual.toString()).find();
+                return regexFinds(actual.toString());
             case IN:
                 for (Object candidate : (List<?>) value) {
                     if (looselyEqual(actual, candidate)) {
@@ -97,6 +107,64 @@ public final class Condition {
                     default:
                         return n <= number;
                 }
+        }
+    }
+
+    /**
+     * Matches with a work budget so that event text crafted against a backtracking-prone pattern (ReDoS) cannot
+     * stall the detection thread: past the budget the condition simply does not match.
+     */
+    private boolean regexFinds(String text) {
+        CharSequence input = new BudgetedText(text.length() > REGEX_MAX_INPUT ? text.substring(0, REGEX_MAX_INPUT)
+                : text, REGEX_MAX_STEPS);
+        try {
+            return pattern.matcher(input).find();
+        } catch (BudgetExceeded e) {
+            logger.warn("Regex /{}/ gave up on a {}-character value of field '{}' (work budget exceeded)", pattern,
+                    text.length(), field);
+            return false;
+        }
+    }
+
+    private static final class BudgetExceeded extends RuntimeException {
+        BudgetExceeded() {
+            super(null, null, false, false);
+        }
+    }
+
+    /** A CharSequence that counts reads and throws when the budget is spent. */
+    private static final class BudgetedText implements CharSequence {
+        private final CharSequence text;
+        private int remaining;
+
+        BudgetedText(CharSequence text, int budget) {
+            this.text = text;
+            this.remaining = budget;
+        }
+
+        @Override
+        public int length() {
+            return text.length();
+        }
+
+        @Override
+        public char charAt(int index) {
+            if (--remaining < 0) {
+                throw new BudgetExceeded();
+            }
+            return text.charAt(index);
+        }
+
+        @Override
+        public CharSequence subSequence(int start, int end) {
+            BudgetedText sub = new BudgetedText(text.subSequence(start, end), 0);
+            sub.remaining = remaining; // best effort: sub-sequences share the starting budget
+            return sub;
+        }
+
+        @Override
+        public String toString() {
+            return text.toString();
         }
     }
 

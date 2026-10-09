@@ -87,4 +87,25 @@ class ConditionTest {
         assertThrows(IllegalArgumentException.class, () -> new Condition("f", Op.GT, "abc"));
         assertThrows(java.util.regex.PatternSyntaxException.class, () -> new Condition("f", Op.REGEX, "("));
     }
+
+    private static NormalizedEvent withRaw(String raw) {
+        return new NormalizedEvent("e1", TestEvents.T0, "Syslog", "system_log", "low", Map.of(), raw);
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(value = 5, unit = java.util.concurrent.TimeUnit.SECONDS)
+    void aBacktrackingPatternCannotStallOnCraftedText() {
+        String crafted = "a".repeat(5000) + "!";
+        Condition catastrophic = new Condition("rawData", Op.REGEX, "(a+)+$");
+
+        assertFalse(catastrophic.matches(withRaw(crafted)));
+    }
+
+    @Test
+    void regexStillMatchesOrdinaryTextAndLooksOnlyAtTheStartOfHugeValues() {
+        Condition c = new Condition("rawData", Op.REGEX, "malware|ransomware");
+
+        assertTrue(c.matches(withRaw("dropper: Ransomware detected")));
+        assertFalse(c.matches(withRaw("x".repeat(Condition.REGEX_MAX_INPUT) + "malware")));
+    }
 }
