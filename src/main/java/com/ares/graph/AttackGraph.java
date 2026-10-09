@@ -8,7 +8,6 @@ import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerGraph;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -32,6 +31,8 @@ public class AttackGraph {
     private final TinkerGraph graph = TinkerGraph.open();
     private final Map<String, Vertex> vertices = new HashMap<>();
     private final Set<String> alertIds = new HashSet<>();
+    /** Every step in time order (equal times in arrival order); kept in step with the edges so reads need no traversal. */
+    private final List<AttackStep> ordered = new ArrayList<>();
 
     /** @return true if the step was added, false if a step for the same alert already existed */
     public synchronized boolean addStep(AttackStep step) {
@@ -47,6 +48,7 @@ public class AttackGraph {
                 "ruleId", step.ruleId(),
                 "stage", step.stage().name(),
                 "severity", step.severity().name());
+        insertOrdered(step);
         return true;
     }
 
@@ -67,6 +69,7 @@ public class AttackGraph {
             alertIds.remove(e.<String>value("alertId"));
             e.remove();
         }
+        ordered.removeIf(step -> step.timestamp() < cutoff);
         List<Vertex> orphans = new ArrayList<>();
         for (Iterator<Vertex> it = graph.vertices(); it.hasNext(); ) {
             Vertex v = it.next();
@@ -81,14 +84,9 @@ public class AttackGraph {
         return stale.size();
     }
 
-    /** @return all steps in time order (ties keep no particular order) */
+    /** @return all steps in time order (equal times in arrival order) */
     public synchronized List<AttackStep> steps() {
-        List<AttackStep> out = new ArrayList<>();
-        for (Iterator<Edge> it = graph.edges(); it.hasNext(); ) {
-            out.add(toStep(it.next()));
-        }
-        out.sort(Comparator.comparingLong(AttackStep::timestamp));
-        return out;
+        return new ArrayList<>(ordered);
     }
 
     /** @return the steps of one incident in time order */
@@ -119,19 +117,16 @@ public class AttackGraph {
         return graph;
     }
 
-    private Vertex vertex(String key) {
-        return vertices.computeIfAbsent(key, k -> graph.addVertex(T.label, ENTITY, "key", k));
+    /** Steps nearly always arrive in time order, so this is an append; a late one is inserted after its equals. */
+    private void insertOrdered(AttackStep step) {
+        int at = ordered.size();
+        while (at > 0 && ordered.get(at - 1).timestamp() > step.timestamp()) {
+            at--;
+        }
+        ordered.add(at, step);
     }
 
-    private static AttackStep toStep(Edge e) {
-        return new AttackStep(
-                e.value("alertId"),
-                e.value("incidentId"),
-                e.<Long>value("timestamp"),
-                e.value("ruleId"),
-                AttackStage.valueOf(e.value("stage")),
-                Severity.valueOf(e.value("severity")),
-                e.outVertex().value("key"),
-                e.inVertex().value("key"));
+    private Vertex vertex(String key) {
+        return vertices.computeIfAbsent(key, k -> graph.addVertex(T.label, ENTITY, "key", k));
     }
 }

@@ -1,12 +1,10 @@
 package com.ares.graph;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.function.Predicate;
 
 /**
  * Extracts attack progressions from the graph. Steps are linked by the {@link BayesianLinker}; because
@@ -21,77 +19,112 @@ public class AttackPathFinder {
 
     private final BayesianLinker linker;
 
+    // The best chain ending at a step depends only on the steps before it, so what was computed for an unchanged
+    // prefix of the (time-sorted) step list is reused: appending steps costs only the new ones, not the whole
+    // graph. Risk scoring and the dashboard both ask after every incident update.
+    private List<AttackStep> cachedSteps = List.of();
+    private double[] score = new double[0];
+    private double[] viaPosterior = new double[0];
+    private int[] viaFrom = new int[0];
+
     public AttackPathFinder(BayesianLinker linker) {
         this.linker = linker;
     }
 
     /** @return the best chain over the whole graph, or empty if the graph has no steps */
     public Optional<AttackPath> bestPath(AttackGraph graph) {
-        return best(graph, p -> true);
+        return best(graph, null, null);
     }
 
     /** @return the best chain containing at least one step of the incident, or empty if it has none */
     public Optional<AttackPath> bestPathForIncident(AttackGraph graph, String incidentId) {
-        return best(graph, p -> p.steps().stream().anyMatch(s -> s.incidentId().equals(incidentId)));
+        return best(graph, incidentId, null);
     }
 
     /** @return the best chain whose last step hits {@code entityKey}, or empty if nothing hit it */
     public Optional<AttackPath> bestPathEndingAt(AttackGraph graph, String entityKey) {
-        return best(graph, p -> p.last().target().equals(entityKey));
+        return best(graph, null, entityKey);
     }
 
-    private Optional<AttackPath> best(AttackGraph graph, Predicate<AttackPath> accept) {
+    /**
+     * @param incidentId if set, only chains containing a step of this incident qualify
+     * @param endKey     if set, only chains whose last step targets this entity qualify
+     */
+    private synchronized Optional<AttackPath> best(AttackGraph graph, String incidentId, String endKey) {
         List<AttackStep> steps = graph.steps();
-        List<StepLink> links = linker.link(steps);
-
-        // incoming links per step index; links are generated grouped by later step, in order
         int n = steps.size();
-        List<List<StepLink>> incoming = new ArrayList<>(n);
-        for (int i = 0; i < n; i++) {
-            incoming.add(new ArrayList<>());
+        int keep = commonPrefix(steps);
+        if (score.length < n) {
+            int capacity = Math.max(n, score.length * 2);
+            score = Arrays.copyOf(score, capacity);
+            viaPosterior = Arrays.copyOf(viaPosterior, capacity);
+            viaFrom = Arrays.copyOf(viaFrom, capacity);
         }
-        Map<AttackStep, Integer> index = new IdentityHashMap<>();
-        for (int i = 0; i < n; i++) {
-            index.put(steps.get(i), i);
+        for (int j = keep; j < n; j++) {
+            extend(steps, j);
         }
-        for (StepLink l : links) {
-            incoming.get(index.get(l.to())).add(l);
-        }
+        cachedSteps = steps;
 
-        double[] score = new double[n];
-        StepLink[] via = new StepLink[n];
-        AttackPath best = null;
+        boolean[] hit = incidentId == null ? null : new boolean[n];
+        int best = -1;
         for (int j = 0; j < n; j++) {
-            for (StepLink l : incoming.get(j)) {
-                double s = score[index.get(l.from())] + l.logOdds();
-                if (via[j] == null || s > score[j]) {
+            if (hit != null) {
+                hit[j] = steps.get(j).incidentId().equals(incidentId) || (viaFrom[j] >= 0 && hit[viaFrom[j]]);
+            }
+            boolean accepted = (hit == null || hit[j]) && (endKey == null || steps.get(j).target().equals(endKey));
+            if (accepted && (best < 0 || score[j] > score[best])) {
+                best = j;
+            }
+        }
+        return best < 0 ? Optional.empty() : Optional.of(chainEndingAt(best, steps));
+    }
+
+    private int commonPrefix(List<AttackStep> steps) {
+        int limit = Math.min(steps.size(), cachedSteps.size());
+        int i = 0;
+        while (i < limit && steps.get(i).equals(cachedSteps.get(i))) {
+            i++;
+        }
+        return i;
+    }
+
+    /** Finds the best link into step {@code j}; strictly better links win, so the nearest earlier step wins ties. */
+    private void extend(List<AttackStep> steps, int j) {
+        AttackStep later = steps.get(j);
+        long maxGapMs = linker.maxGapMs();
+        double minPosterior = linker.minPosterior();
+        score[j] = 0;
+        viaFrom[j] = -1;
+        for (int i = j - 1; i >= 0; i--) {
+            AttackStep earlier = steps.get(i);
+            if (later.timestamp() - earlier.timestamp() > maxGapMs) {
+                break; // sorted by time, so everything further back is out of range too
+            }
+            double p = linker.linkPosterior(earlier, later);
+            if (p >= minPosterior) {
+                double s = score[i] + Math.log(p / (1 - p));
+                if (viaFrom[j] < 0 || s > score[j]) {
                     score[j] = s;
-                    via[j] = l;
+                    viaFrom[j] = i;
+                    viaPosterior[j] = p;
                 }
             }
-            AttackPath candidate = chainEndingAt(j, steps, index, via, score[j]);
-            if (accept.test(candidate) && (best == null || candidate.evidence() > best.evidence())) {
-                best = candidate;
-            }
         }
-        return Optional.ofNullable(best);
     }
 
-    private static AttackPath chainEndingAt(int end, List<AttackStep> steps, Map<AttackStep, Integer> index,
-                                            StepLink[] via, double evidence) {
+    private AttackPath chainEndingAt(int end, List<AttackStep> steps) {
         List<AttackStep> chain = new ArrayList<>();
         List<StepLink> used = new ArrayList<>();
-        AttackStep current = steps.get(end);
-        chain.add(current);
-        StepLink l = via[end];
-        while (l != null) {
-            used.add(l);
-            current = l.from();
-            chain.add(current);
-            l = via[index.get(current)];
+        int current = end;
+        chain.add(steps.get(current));
+        while (viaFrom[current] >= 0) {
+            int from = viaFrom[current];
+            used.add(new StepLink(steps.get(from), steps.get(current), viaPosterior[current]));
+            chain.add(steps.get(from));
+            current = from;
         }
         Collections.reverse(chain);
         Collections.reverse(used);
-        return new AttackPath(chain, used, evidence);
+        return new AttackPath(chain, used, score[end]);
     }
 }

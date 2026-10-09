@@ -22,9 +22,21 @@ import java.util.List;
 public class BayesianLinker {
 
     private final LinkingConfig config;
+    /** Prior odds per (earlier, later) stage ordinal: the stage lookup runs for every pair of steps considered. */
+    private final double[][] priorOdds;
+    private final double minOdds;
 
     public BayesianLinker(LinkingConfig config) {
         this.config = config;
+        AttackStage[] stages = AttackStage.values();
+        this.priorOdds = new double[stages.length][stages.length];
+        for (AttackStage earlier : stages) {
+            for (AttackStage later : stages) {
+                double prior = config.priorFor(earlier, later);
+                priorOdds[earlier.ordinal()][later.ordinal()] = prior / (1 - prior);
+            }
+        }
+        this.minOdds = config.minPosterior() / (1 - config.minPosterior());
     }
 
     /**
@@ -36,9 +48,37 @@ public class BayesianLinker {
         if (gapMs <= 0 || gapMs > config.maxGapSeconds() * 1000L) {
             return 0;
         }
-        double prior = config.priorFor(earlier.stage(), later.stage());
-        double odds = prior / (1 - prior) * timeLikelihood(gapMs) * entityLikelihood(earlier, later);
+        double odds = priorOdds[earlier.stage().ordinal()][later.stage().ordinal()] * timeLikelihood(gapMs)
+                * entityLikelihood(earlier, later);
         return odds / (1 + odds);
+    }
+
+    /**
+     * As {@link #posterior}, but only exact when the result reaches {@code minPosterior}; otherwise it may return
+     * 0. Skips the time decay for the many pairs that cannot link even at zero gap, which is what path finding
+     * spends its time on.
+     */
+    double linkPosterior(AttackStep earlier, AttackStep later) {
+        long gapMs = later.timestamp() - earlier.timestamp();
+        if (gapMs <= 0 || gapMs > config.maxGapSeconds() * 1000L) {
+            return 0;
+        }
+        double odds = priorOdds[earlier.stage().ordinal()][later.stage().ordinal()] * entityLikelihood(earlier, later);
+        if (odds * config.timeMaxLr() < minOdds) {
+            return 0; // the time likelihood never exceeds timeMaxLr
+        }
+        odds *= timeLikelihood(gapMs);
+        return odds / (1 + odds);
+    }
+
+    /** @return the longest gap, in ms, over which two steps can be linked */
+    long maxGapMs() {
+        return config.maxGapSeconds() * 1000L;
+    }
+
+    /** @return the smallest posterior {@link #link} keeps */
+    double minPosterior() {
+        return config.minPosterior();
     }
 
     /**

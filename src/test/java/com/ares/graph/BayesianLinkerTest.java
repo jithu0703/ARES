@@ -168,4 +168,31 @@ class BayesianLinkerTest {
         assertThrows(IllegalArgumentException.class,
                 () -> LinkingConfig.from(withLinking("ares.graph.linking.likelihood.time { max = 0.05, min = 0.1 }")));
     }
+
+    @Test
+    void linkPosteriorAgreesWithPosteriorWheneverALinkIsKept() {
+        LinkingConfig cfg = LinkingConfig.load();
+        BayesianLinker linker = new BayesianLinker(cfg);
+        String[][] entities = {{"ip:a", "asset:x"}, {"asset:x", "asset:y"}, {"ip:a", "asset:y"}, {"ip:b", "asset:z"}};
+        long[] gaps = {-5 * SEC, 0, SEC, 90 * SEC, 600 * SEC, 1800 * SEC, 3600 * SEC, 4000 * SEC};
+        for (AttackStage from : AttackStage.values()) {
+            for (AttackStage to : AttackStage.values()) {
+                for (String[] e1 : entities) {
+                    for (String[] e2 : entities) {
+                        for (long gap : gaps) {
+                            AttackStep earlier = step("e", "i", T0, from, e1[0], e1[1]);
+                            AttackStep later = step("l", "i", T0 + gap, to, e2[0], e2[1]);
+                            double exact = linker.posterior(earlier, later);
+                            double quick = linker.linkPosterior(earlier, later);
+                            if (exact >= cfg.minPosterior()) {
+                                assertEquals(exact, quick, 1e-12, from + "->" + to + " gap " + gap);
+                            } else {
+                                assertTrue(quick < cfg.minPosterior(), from + "->" + to + " gap " + gap);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

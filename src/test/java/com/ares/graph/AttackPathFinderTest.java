@@ -109,4 +109,36 @@ class AttackPathFinderTest {
 
         assertEquals(finder.bestPath(graph), finder.bestPath(graph));
     }
+
+    @Test
+    @DisplayName("a finder reusing its earlier work agrees with a fresh one after late, earlier-dated steps and pruning")
+    void incrementalResultsMatchAFreshFinder() {
+        graph.addStep(step("cred", "inc-1", T0 + 60 * SEC, AttackStage.CREDENTIAL_ACCESS, "ip:atk", "asset:a"));
+        graph.addStep(step("lateral", "inc-2", T0 + 300 * SEC, AttackStage.LATERAL_MOVEMENT, "asset:a", "asset:b"));
+        assertEquals(List.of("cred", "lateral"), ids(finder.bestPath(graph).orElseThrow()));
+
+        // an earlier step arrives late: it must join the chain, not be missed by the reused scores
+        graph.addStep(step("recon", "inc-1", T0, AttackStage.RECONNAISSANCE, "ip:atk", "asset:a"));
+        AttackPathFinder fresh = new AttackPathFinder(new BayesianLinker(LinkingConfig.load()));
+        assertEquals(ids(fresh.bestPath(graph).orElseThrow()), ids(finder.bestPath(graph).orElseThrow()));
+        assertEquals(List.of("recon", "cred", "lateral"), ids(finder.bestPath(graph).orElseThrow()));
+
+        // and when the oldest steps are pruned the chain shrinks accordingly
+        graph.pruneBefore(T0 + 30 * SEC);
+        assertEquals(List.of("cred", "lateral"), ids(finder.bestPath(graph).orElseThrow()));
+        assertEquals(ids(new AttackPathFinder(new BayesianLinker(LinkingConfig.load())).bestPath(graph).orElseThrow()),
+                ids(finder.bestPath(graph).orElseThrow()));
+    }
+
+    @Test
+    @DisplayName("the same finder can serve a different graph")
+    void finderIsNotTiedToOneGraph() {
+        addIntrusion();
+        finder.bestPath(graph);
+
+        AttackGraph other = new AttackGraph();
+        other.addStep(step("solo", "inc-9", T0, AttackStage.EXECUTION, "ip:x", "asset:z"));
+
+        assertEquals(List.of("solo"), ids(finder.bestPath(other).orElseThrow()));
+    }
 }
