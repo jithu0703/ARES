@@ -99,7 +99,12 @@ public class NetworkTopologyGenerator {
     }
 
     public NetworkTopologyGenerator() {
-        this.config = ConfigFactory.load();
+        this(ConfigFactory.load());
+    }
+
+    /** @param config a configuration containing the {@code ares.network.topology} subtree */
+    public NetworkTopologyGenerator(Config config) {
+        this.config = config;
     }
 
     /**
@@ -268,11 +273,15 @@ public class NetworkTopologyGenerator {
                 .toList();
 
         if (accessDevices.isEmpty()) {
-            // If no switches/routers, use first network device
+            // If no switches/routers, use the first other network devices (the random device mix may hold only
+            // firewalls, or none at all)
             accessDevices = nodes.stream()
-                    .filter(n -> n.getType() == NodeType.NETWORK_DEVICE)
+                    .filter(n -> n.getType() == NodeType.NETWORK_DEVICE || n.getType() == NodeType.FIREWALL)
                     .limit(2)
                     .toList();
+        }
+        if (accessDevices.isEmpty()) {
+            return links; // nothing to attach workstations to
         }
 
         for (NetworkNode workstation : workstations) {

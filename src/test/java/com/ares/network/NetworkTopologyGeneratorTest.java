@@ -164,4 +164,15 @@ class NetworkTopologyGeneratorTest {
             assertTrue(value >= 0.0 && value <= 1.0, node.getId() + " criticality out of range: " + value);
         }
     }
+
+    @Test
+    @DisplayName("a topology without any network device still generates, and workstations are simply unattached")
+    void generatesWithoutNetworkDevices() {
+        Config noDevices = ConfigFactory.parseString("ares.network.topology.networkDevices = 0").withFallback(config);
+
+        Map<String, Object> topology = new NetworkTopologyGenerator(noDevices).generateTopology();
+
+        assertTrue(nodesOf(topology).stream().noneMatch(n -> n.getType() == NodeType.SWITCH));
+        assertTrue(nodesOf(topology).stream().anyMatch(n -> n.getType() == NodeType.WORKSTATION));
+    }
 }
