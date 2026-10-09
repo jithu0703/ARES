@@ -4,7 +4,7 @@ ARES is a modular, layered platform for autonomous cyber-defense and incident re
 
 ## Overview
 
-The project is organized into milestones, each delivering a set of capabilities. The implementation currently covers network simulation, event collection, normalization, and the core detection engine (signature rules, statistical and Isolation Forest anomaly detection, and alert correlation into incidents). A temporal attack graph (Apache TinkerPop) links incidents into attack paths with a Bayesian linking model, and a CVSS-based engine scores each incident's risk against asset criticality. A policy-driven response engine then acts on the risk-assessed incidents with simulated, reversible actions (block an IP, isolate a host, disable an account, ...), holds disruptive actions on critical assets for operator approval, and learns from false-positive reports. The dashboard and incident reports are in progress (Milestone 6).
+The project is organized into milestones, each delivering a set of capabilities. The implementation currently covers network simulation, event collection, normalization, and the core detection engine (signature rules, statistical and Isolation Forest anomaly detection, and alert correlation into incidents). A temporal attack graph (Apache TinkerPop) links incidents into attack paths with a Bayesian linking model, and a CVSS-based engine scores each incident's risk against asset criticality. A policy-driven response engine then acts on the risk-assessed incidents with simulated, reversible actions (block an IP, isolate a host, disable an account, ...), holds disruptive actions on critical assets for operator approval, and learns from false-positive reports. A JavaFX dashboard shows the network, alerts, incidents, risk and attack paths live and lets an operator approve, reject or roll back responses, report false positives and export Markdown/HTML incident reports; a scripted demo intrusion shows it all working end to end.
 
 ## Architecture
 
@@ -17,8 +17,8 @@ The project is organized into milestones, each delivering a set of capabilities.
 | 5 | **Attack Graph Construction** — temporal attack progression graph | Implemented |
 | 6 | **Risk Assessment Engine** — CVSS-based scoring with asset criticality | Implemented |
 | 7 | **Autonomous Response Engine** — policy-driven response actions with rollback and false-positive feedback | Implemented |
-| 8 | **Incident Management & Reporting** — audit logging and reports | Audit trail implemented; reports in progress (M6) |
-| 9 | **Real-Time Visualization Dashboard** — topology and alert views | In progress (M6) |
+| 8 | **Incident Management & Reporting** — audit logging and reports | Implemented |
+| 9 | **Real-Time Visualization Dashboard** — topology and alert views | Implemented |
 
 ## Technology Stack
 
@@ -36,7 +36,7 @@ The project is organized into milestones, each delivering a set of capabilities.
 | Networking | Netty 4.1.82.Final | Declared, unused |
 | Dependency Injection | Google Guice 5.1.0 | Declared, unused |
 | Crypto | Bouncy Castle 1.76 | Declared, unused |
-| UI | JavaFX 17.0.1 | Declared, not yet used (dashboard is in progress) |
+| UI | JavaFX 17.0.1 | Yes (dashboard; `javafx-web` and `javafx-fxml` are declared but unused) |
 
 > Integration testing with Testcontainers is planned for Milestone 7; the dependency will be added alongside the first test that needs it.
 
@@ -49,7 +49,7 @@ The project is organized into milestones, each delivering a set of capabilities.
 | 3 | Core Detection Engine | Completed |
 | 4 | Attack Graph Construction & Risk Assessment | Completed |
 | 5 | Autonomous Response System | Completed |
-| 6 | Visualization & Reporting | In Progress (dashboard data layer done) |
+| 6 | Visualization & Reporting | Completed |
 | 7–8 | Integration testing, advanced features | Not Started |
 
 ## Getting Started
@@ -82,7 +82,23 @@ Produces two artifacts in `target/`:
 java -jar target/ARES-1.0.0-SNAPSHOT-shaded.jar
 ```
 
-`Main` generates the topology, starts the detection pipeline (an Akka actor), and feeds it from the log collector (and from packet capture when an interface is available). Detections are logged as `ALERT` and `INCIDENT` lines, followed by a `RISK` line per incident once the attack graph and CVSS scoring have run, and `RESPONSE` lines for every action the response engine takes, holds for approval or rolls back. Vulnerability data is simulated (`ares.risk.vulnerabilities`); the attack-linking priors are hand-tuned (`ares.graph.linking`); response actions only touch an in-memory simulation. It runs until interrupted; `--run-seconds N` stops it after N seconds. The dashboard is not available yet. Two components have `main` methods you can run directly to see them work:
+`Main` generates the topology, starts the detection pipeline (an Akka actor), and feeds it from the log collector (and from packet capture when an interface is available). Detections are logged as `ALERT` and `INCIDENT` lines, followed by a `RISK` line per incident once the attack graph and CVSS scoring have run, and `RESPONSE` lines for every action the response engine takes, holds for approval or rolls back. Vulnerability data is simulated (`ares.risk.vulnerabilities`); the attack-linking priors are hand-tuned (`ares.graph.linking`); response actions only touch an in-memory simulation. It runs until interrupted. Options (combinable):
+
+| Option | Effect |
+|--------|--------|
+| `--ui` | Opens the dashboard; closing its window stops ARES |
+| `--demo` | Plays a scripted intrusion through the real pipeline (about 40 s) |
+| `--run-seconds N` | Stops after N seconds |
+
+The simulated collectors raise no alerts in a short run, so for a first look use both:
+
+```bash
+java -jar target/ARES-1.0.0-SNAPSHOT-shaded.jar --ui --demo
+```
+
+The demo story, against nodes of the generated topology: `203.0.113.9` port-scans a database, guesses SSH passwords on it, creates a scheduled task there and moves laterally to a server; separately, `198.51.100.7` scans a workstation and tries telnet. Watch the risk climb, the attacker get blocked and the account disabled, and the isolations wait for your approval.
+
+Two components have `main` methods you can run directly to see them work:
 
 ```bash
 java -cp target/ARES-1.0.0-SNAPSHOT-shaded.jar com.ares.network.NetworkTopologyGenerator
@@ -98,7 +114,21 @@ The response engine (`com.ares.response`) turns each risk-assessed incident into
 - **Safeguards**: per-incident dedupe, concurrent and per-minute limits, approval for escalated actions and for host actions on assets at least `protectedCriticality` critical, and a `dryRun` switch that audits without acting.
 - **False-positive feedback**: reporting an incident rolls back its response and suppresses the same rules on the same entities for `ares.response.feedback.suppressionSeconds`.
 
-Approving, rejecting, rolling back and reporting false positives are Java APIs (`ResponseOrchestrator`, `FeedbackService`) for now; the Milestone 6 dashboard will drive them.
+Approving, rejecting, rolling back and reporting false positives are done from the dashboard (or through `ResponseOrchestrator` and `FeedbackService` in code).
+
+## Dashboard and reports
+
+`--ui` opens a JavaFX window (`com.ares.dashboard`) that refreshes every `ares.dashboard.refreshIntervalMs`:
+
+- **Topology**: the network laid out by a force-directed layout, nodes coloured by risk, attacking addresses on the left, attack steps as red arrows, isolated hosts ringed and blocked addresses struck through. Hover for details.
+- **Alerts**: the live alert feed.
+- **Incidents & Risk**: incidents with their risk score, level and target, and risk per asset. Buttons roll back an incident's response, report it as a false positive, or export its report.
+- **Attack Paths**: every incident's attack path on one time axis, one lane per entity, coloured by kill-chain stage.
+- **Response**: every response action with its latest state, and the full audit trail. Pending actions can be approved or rejected.
+
+Reports (`com.ares.report`) are written as `incident-<id>.md` and `.html` to `ares.report.directory` (`reports/`, git-ignored). They cover the entry point, affected systems, timeline, severity and risk, the attack path, the response actions and the final status.
+
+The dashboard only reads snapshots of a bounded store (`DashboardStore`) fed by the detection, risk and response layers, and runs operator actions on a worker thread, so it never holds up detection. The JavaFX layer has no automated tests; its logic lives in view models (`com.ares.dashboard.view`, `control`) that do.
 
 ## Configuration
 
@@ -124,12 +154,15 @@ ARES/
 │   │   │   ├── graph/               # Temporal attack graph, Bayesian linking, attack paths
 │   │   │   ├── risk/                # CVSS scoring, asset inventory, risk engine
 │   │   │   ├── response/            # Policies, orchestrator, simulated actions, false-positive feedback
-│   │   │   ├── dashboard/           # Dashboard state (UI in progress)
+│   │   │   ├── dashboard/           # Dashboard: state store, view models, operator actions, JavaFX UI
+│   │   │   ├── report/              # Incident reports (Markdown, HTML)
+│   │   │   ├── demo/                # Scripted demo intrusion (--demo)
 │   │   │   └── network/             # Network topology generation
 │   │   └── resources/
 │   │       ├── application.conf     # HOCON configuration
 │   │       ├── rules/               # Signature rule sets (HOCON)
-│       ├── policies/            # Response policies (HOCON)
+│   │       ├── policies/            # Response policies (HOCON)
+│   │       ├── dashboard/           # Dashboard stylesheet
 │   │       └── logback.xml          # Logging configuration
 │   └── test/
 │       ├── java/com/ares/           # JUnit 5 tests mirroring the main packages

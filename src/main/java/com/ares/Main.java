@@ -9,6 +9,7 @@ import com.ares.dashboard.ui.DashboardLauncher;
 import com.ares.dashboard.view.ForceLayout;
 import com.ares.dashboard.view.LayoutConfig;
 import com.ares.dashboard.view.TopologyViewModel;
+import com.ares.demo.DemoScenario;
 import com.ares.detection.Alert;
 import com.ares.detection.CompositeListener;
 import com.ares.detection.DetectionConfig;
@@ -63,6 +64,7 @@ import java.util.function.Consumer;
  *
  * <p>Runs until interrupted (Ctrl+C), or for {@code --run-seconds N} seconds, which is handy for smoke
  * tests of the packaged JAR. {@code --ui} opens the JavaFX dashboard; closing its window stops ARES.
+ * {@code --demo} plays a scripted intrusion through the pipeline (see {@link DemoScenario}).
  */
 public class Main {
 
@@ -76,6 +78,7 @@ public class Main {
         logger.info("Configuration loaded: {}", config.getString("ares.network.topology.servers") + " servers configured");
         long runSeconds = parseRunSeconds(args);
         boolean ui = Arrays.asList(args).contains("--ui");
+        boolean demo = Arrays.asList(args).contains("--demo");
 
         // Network simulation: the topology doubles as the asset inventory for entity resolution and risk
         Map<String, Object> topology = new NetworkTopologyGenerator().generateTopology();
@@ -143,6 +146,10 @@ public class Main {
             }
         });
 
+        // Scripted intrusion, fed through the same actor as the collectors
+        Thread demoPlayer = demo ? DemoScenario.start(DemoScenario.cast(topology),
+                e -> system.tell(new DetectionPipeline.Ingest(e))) : null;
+
         AtomicBoolean stopped = new AtomicBoolean();
         Runnable shutdown = () -> {
             if (!stopped.compareAndSet(false, true)) {
@@ -156,6 +163,9 @@ public class Main {
                 packetAgent.stop();
             }
             logPump.interrupt();
+            if (demoPlayer != null) {
+                demoPlayer.interrupt();
+            }
             if (packetPump != null) {
                 packetPump.interrupt();
             }
