@@ -4,7 +4,9 @@ ARES is a modular, layered platform for autonomous cyber-defense and incident re
 
 ## Overview
 
-The project is organized into milestones, each delivering a set of capabilities. The implementation currently covers network simulation, event collection, normalization, and the core detection engine (signature rules, statistical and Isolation Forest anomaly detection, and alert correlation into incidents). A temporal attack graph (Apache TinkerPop) links incidents into attack paths with a Bayesian linking model, and a CVSS-based engine scores each incident's risk against asset criticality. A policy-driven response engine then acts on the risk-assessed incidents with simulated, reversible actions (block an IP, isolate a host, disable an account, ...), holds disruptive actions on critical assets for operator approval, and learns from false-positive reports. A JavaFX dashboard shows the network, alerts, incidents, risk and attack paths live and lets an operator approve, reject or roll back responses, report false positives and export Markdown/HTML incident reports; a scripted demo intrusion shows it all working end to end.
+The project is organized into milestones, each delivering a set of capabilities. The implementation currently covers network simulation, event collection, normalization, and the core detection engine (signature rules, statistical and Isolation Forest anomaly detection, and alert correlation into incidents). A temporal attack graph (Apache TinkerPop) links incidents into attack paths with a Bayesian linking model, and a CVSS-based engine scores each incident's risk against asset criticality. A policy-driven response engine then acts on the risk-assessed incidents with simulated, reversible actions (block an IP, isolate a host, disable an account, ...), holds disruptive actions on critical assets for operator approval, and learns from false-positive reports. A JavaFX dashboard shows the network, alerts, incidents, risk and attack paths live and lets an operator approve, reject or roll back responses, report false positives and export Markdown/HTML incident reports; a scripted demo intrusion shows it all working end to end. Beyond the core pipeline, ARES also matches traffic against an offline threat-intelligence feed, plants decoy machines that turn any contact into a high-confidence alert, can learn from operator feedback which automated responses to hold for approval, and has an optional sequence-based anomaly detector.
+
+More detail: [architecture and design decisions](docs/ARCHITECTURE.md), [evaluation results](docs/EVALUATION.md) and a [demo walkthrough](docs/DEMO.md).
 
 ## Architecture
 
@@ -51,7 +53,7 @@ The project is organized into milestones, each delivering a set of capabilities.
 | 5 | Autonomous Response System | Completed |
 | 6 | Visualization & Reporting | Completed |
 | 7 | Full System Integration Testing | Completed |
-| 8 | Advanced features | Not Started |
+| 8 | Advanced Features & Performance Optimization | Completed |
 
 ## Getting Started
 
@@ -88,7 +90,7 @@ java -jar target/ARES-1.0.0-SNAPSHOT-shaded.jar
 | Option | Effect |
 |--------|--------|
 | `--ui` | Opens the dashboard; closing its window stops ARES |
-| `--demo` | Plays a scripted intrusion through the real pipeline (about 40 s) |
+| `--demo` | Plays a scripted intrusion, then a decoy touch and a threat-intelligence hit, through the real pipeline (about 55 s) |
 | `--run-seconds N` | Stops after N seconds |
 
 The simulated collectors raise no alerts in a short run, so for a first look use both:
@@ -97,7 +99,7 @@ The simulated collectors raise no alerts in a short run, so for a first look use
 java -jar target/ARES-1.0.0-SNAPSHOT-shaded.jar --ui --demo
 ```
 
-The demo story, against nodes of the generated topology: `203.0.113.9` port-scans a database, guesses SSH passwords on it, creates a scheduled task there and moves laterally to a server; separately, `198.51.100.7` scans a workstation and tries telnet. Watch the risk climb, the attacker get blocked and the account disabled, and the isolations wait for your approval.
+The demo story, against nodes of the generated topology: `203.0.113.9` port-scans a database, guesses SSH passwords on it, creates a scheduled task there and moves laterally to a server; separately, `198.51.100.7` scans a workstation and tries telnet. Watch the risk climb, the attacker get blocked and the account disabled, and the isolations wait for your approval. The demo then has `203.0.113.77` touch a decoy server and `192.0.2.66` (an address on the sample threat feed) knock on a workstation; each becomes an incident from its first alert and is blocked.
 
 Two components have `main` methods you can run directly to see them work:
 
@@ -116,6 +118,14 @@ The response engine (`com.ares.response`) turns each risk-assessed incident into
 - **False-positive feedback**: reporting an incident rolls back its response and suppresses the same rules on the same entities for `ares.response.feedback.suppressionSeconds`.
 
 Approving, rejecting, rolling back and reporting false positives are done from the dashboard (or through `ResponseOrchestrator` and `FeedbackService` in code).
+
+## Threat intelligence, deception and learning (Milestone 8)
+
+- **Threat intelligence** (`com.ares.intel`): an offline, file-based feed of hostile IP addresses ([`intel/default-feed.conf`](src/main/resources/intel/default-feed.conf) is a sample using documentation addresses; point `ares.intel.feed.path` at your own file, which is re-read when it changes). Traffic from a listed address raises `TI-001`, traffic to one `TI-002`.
+- **Deception** (`com.ares.deception`): decoy servers are added to the topology (`ares.deception.decoys`). Nothing legitimate talks to them, so contact raises `DECOY-001` and traffic *from* a decoy raises `DECOY-002`. Both threat-intel and decoy alerts open an incident from the first alert, and policy `RSP-007` blocks external sources.
+- **Adaptive responses** (`ares.response.adaptive`, off by default): the engine scores each (policy, action) pair by what operators do with its responses; a pair that keeps being rolled back, reported as a false positive or rejected starts asking for approval. It only ever tightens, never lifts a DENY, and recovers when its proposals are approved.
+- **Sequence anomaly detection** (`ares.detection.sequence`, off by default): a first-order Markov model of which event follows which, per entity, raising `SEQ-001` on sustained surprising sequences.
+- **Safeguards**: `ares.response.protectedAddresses` lists IPs/CIDR ranges (DNS servers, gateways) that are never blocked; event text is length-capped in `NormalizationService`.
 
 ## Dashboard and reports
 
@@ -156,6 +166,8 @@ ARES/
 │   │   │   ├── risk/                # CVSS scoring, asset inventory, risk engine
 │   │   │   ├── response/            # Policies, orchestrator, simulated actions, false-positive feedback
 │   │   │   ├── dashboard/           # Dashboard: state store, view models, operator actions, JavaFX UI
+│   │   │   ├── intel/               # Offline threat-intelligence feed and detector
+│   │   │   ├── deception/           # Decoy planting and decoy detector
 │   │   │   ├── report/              # Incident reports (Markdown, HTML)
 │   │   │   ├── demo/                # Scripted demo intrusion (--demo)
 │   │   │   └── network/             # Network topology generation
@@ -163,11 +175,13 @@ ARES/
 │   │       ├── application.conf     # HOCON configuration
 │   │       ├── rules/               # Signature rule sets (HOCON)
 │   │       ├── policies/            # Response policies (HOCON)
+│   │       ├── intel/               # Sample threat-intelligence feed (HOCON)
 │   │       ├── dashboard/           # Dashboard stylesheet
 │   │       └── logback.xml          # Logging configuration
 │   └── test/
 │       ├── java/com/ares/           # JUnit 5 tests mirroring the main packages
 │       └── resources/
+├── docs/                    # Architecture, evaluation, demo walkthrough
 ├── pom.xml
 └── README.md
 ```
