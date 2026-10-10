@@ -65,6 +65,7 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
     private final AssetInventory inventory;
     private final EntityResolver resolver;
     private final ResponseConfig config;
+    private final ProtectedAddresses protectedAddresses;
     private final Function<String, Optional<RiskAssessment>> assessments;
     private final List<ResponseGuard> guards = new CopyOnWriteArrayList<>();
     private final LongSupplier clock;
@@ -110,6 +111,7 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
         this.inventory = inventory;
         this.resolver = resolver;
         this.config = config;
+        this.protectedAddresses = ProtectedAddresses.parse(config.protectedAddresses());
         this.assessments = assessments;
         this.guards.addAll(guards);
         this.clock = clock;
@@ -347,13 +349,13 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
                 for (Alert a : incident.alerts()) {
                     String ip = a.entities().get("srcIp");
                     String key = resolver.resolveAttribute("srcIp", ip);
-                    String blockable = key != null && key.startsWith("ip:") ? TargetAddress.blockable(ip) : null;
+                    String blockable = key != null && key.startsWith("ip:") ? TargetAddress.blockable(ip, protectedAddresses) : null;
                     if (blockable != null) {
                         out.add(blockable);
                     }
                 }
                 if ("ip".equals(ctx.targetKind())) {
-                    String blockable = TargetAddress.blockable(valueOf(ctx.targetEntity()));
+                    String blockable = TargetAddress.blockable(valueOf(ctx.targetEntity()), protectedAddresses);
                     if (blockable != null) {
                         out.add(blockable);
                     }

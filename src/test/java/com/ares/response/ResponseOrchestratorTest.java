@@ -469,6 +469,31 @@ class ResponseOrchestratorTest {
     }
 
     @Test
+    void protectedAddressesAreNeverBlockedOrRateLimited() {
+        ResponseConfig base = config();
+        ResponseConfig protectedCfg = new ResponseConfig(true, false, base.policiesResource(), 3600, true, 0.85, 100,
+                100, 60, 100, 1000, List.of("203.0.113.0/24"));
+        ResponseOrchestrator o = orchestrator(protectedCfg);
+
+        o.respond(scanner("i1"), assessmentById.get("i1")); // scanner is 203.0.113.5, inside the protected range
+
+        assertTrue(env.targets(ActionType.BLOCK_IP).isEmpty());
+        assertTrue(env.targets(ActionType.RATE_LIMIT).isEmpty());
+    }
+
+    @Test
+    void addressesOutsideTheProtectedListAreStillBlocked() {
+        ResponseConfig base = config();
+        ResponseConfig protectedCfg = new ResponseConfig(true, false, base.policiesResource(), 3600, true, 0.85, 100,
+                100, 60, 100, 1000, List.of("198.51.100.0/24", "203.0.113.6"));
+        ResponseOrchestrator o = orchestrator(protectedCfg);
+
+        o.respond(scanner("i1"), assessmentById.get("i1"));
+
+        assertTrue(env.isApplied(ActionType.BLOCK_IP, "203.0.113.5"));
+    }
+
+    @Test
     void configIsLoadedAndValidated() {
         ResponseConfig c = ResponseConfig.load();
         assertTrue(c.enabled());

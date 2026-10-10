@@ -3,6 +3,8 @@ package com.ares.response;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 
+import java.util.List;
+
 /**
  * Typed view of the {@code ares.response.*} configuration subtree.
  *
@@ -17,6 +19,7 @@ import com.typesafe.config.ConfigFactory;
  * @param windowSeconds        length of the rate-limit window
  * @param maxTrackedIncidents  bound on remembered incident state
  * @param maxAuditRecords      bound on the audit trail
+ * @param protectedAddresses   IP literals or CIDR ranges (DNS, gateways, ...) that are never blocked or rate limited
  */
 public record ResponseConfig(boolean enabled,
                              boolean dryRun,
@@ -28,9 +31,20 @@ public record ResponseConfig(boolean enabled,
                              int maxPerWindow,
                              long windowSeconds,
                              int maxTrackedIncidents,
-                             int maxAuditRecords) {
+                             int maxAuditRecords,
+                             List<String> protectedAddresses) {
+
+    /** A config with no protected addresses. */
+    public ResponseConfig(boolean enabled, boolean dryRun, String policiesResource, long autoRollbackSeconds,
+                          boolean rollbackOnFailure, double protectedCriticality, int maxActive, int maxPerWindow,
+                          long windowSeconds, int maxTrackedIncidents, int maxAuditRecords) {
+        this(enabled, dryRun, policiesResource, autoRollbackSeconds, rollbackOnFailure, protectedCriticality,
+                maxActive, maxPerWindow, windowSeconds, maxTrackedIncidents, maxAuditRecords, List.of());
+    }
 
     public ResponseConfig {
+        protectedAddresses = protectedAddresses == null ? List.of() : List.copyOf(protectedAddresses);
+        ProtectedAddresses.parse(protectedAddresses); // fail fast on a malformed entry
         require(autoRollbackSeconds >= 0, "autoRollbackSeconds must not be negative");
         require(protectedCriticality >= 0 && protectedCriticality <= 1, "protectedCriticality must be in [0, 1]");
         require(maxActive > 0, "limits.maxActive must be positive");
@@ -59,7 +73,8 @@ public record ResponseConfig(boolean enabled,
                 r.getInt("limits.maxPerWindow"),
                 r.getLong("limits.windowSeconds"),
                 r.getInt("maxTrackedIncidents"),
-                r.getInt("maxAuditRecords"));
+                r.getInt("maxAuditRecords"),
+                r.hasPath("protectedAddresses") ? r.getStringList("protectedAddresses") : List.of());
     }
 
     private static void require(boolean ok, String message) {

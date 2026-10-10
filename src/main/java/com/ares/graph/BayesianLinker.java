@@ -25,17 +25,21 @@ public class BayesianLinker {
     /** Prior odds per (earlier, later) stage ordinal: the stage lookup runs for every pair of steps considered. */
     private final double[][] priorOdds;
     private final double minOdds;
+    private final double maxPriorOdds;
 
     public BayesianLinker(LinkingConfig config) {
         this.config = config;
         AttackStage[] stages = AttackStage.values();
         this.priorOdds = new double[stages.length][stages.length];
+        double maxOdds = 0;
         for (AttackStage earlier : stages) {
             for (AttackStage later : stages) {
                 double prior = config.priorFor(earlier, later);
                 priorOdds[earlier.ordinal()][later.ordinal()] = prior / (1 - prior);
+                maxOdds = Math.max(maxOdds, priorOdds[earlier.ordinal()][later.ordinal()]);
             }
         }
+        this.maxPriorOdds = maxOdds;
         this.minOdds = config.minPosterior() / (1 - config.minPosterior());
     }
 
@@ -69,6 +73,15 @@ public class BayesianLinker {
         }
         odds *= timeLikelihood(gapMs);
         return odds / (1 + odds);
+    }
+
+    /**
+     * @return true if the configuration guarantees that two steps sharing no entity never reach
+     *         {@code minPosterior}, even at the best prior and zero gap; only then may path finding look at
+     *         related steps alone without changing its result
+     */
+    boolean unrelatedStepsNeverLink() {
+        return maxPriorOdds * config.timeMaxLr() * config.unrelatedLr() < minOdds;
     }
 
     /** @return the longest gap, in ms, over which two steps can be linked */

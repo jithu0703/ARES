@@ -131,6 +131,43 @@ class AttackPathFinderTest {
     }
 
     @Test
+    @DisplayName("the default configuration lets path finding use its entity index; a permissive one does not")
+    void indexOnlyWhenUnrelatedStepsCannotLink() {
+        assertTrue(new BayesianLinker(LinkingConfig.load()).unrelatedStepsNeverLink());
+        var permissive = LinkingConfig.from(com.typesafe.config.ConfigFactory
+                .parseString("ares.graph.linking.likelihood.entity.unrelated = 0.2")
+                .withFallback(com.typesafe.config.ConfigFactory.load()));
+        assertTrue(!new BayesianLinker(permissive).unrelatedStepsNeverLink());
+    }
+
+    @Test
+    @DisplayName("the indexed finder agrees with the full scan on random, out-of-order graphs with pruning")
+    void indexedMatchesFullScan() {
+        BayesianLinker linker = new BayesianLinker(LinkingConfig.load());
+        var random = new java.util.Random(42);
+        AttackStage[] stages = AttackStage.values();
+        String[] entities = {"ip:a", "ip:b", "ip:c", "asset:x", "asset:y", "asset:z", "user:u"};
+        AttackGraph g = new AttackGraph();
+        AttackPathFinder indexed = new AttackPathFinder(linker);
+        AttackPathFinder scan = new AttackPathFinder(linker, false);
+
+        for (int n = 0; n < 400; n++) {
+            long ts = T0 + random.nextInt(5400) * SEC; // out of order, wider than the 1 h link window
+            g.addStep(step("s" + n, "inc-" + random.nextInt(12), ts, stages[random.nextInt(stages.length)],
+                    entities[random.nextInt(entities.length)], entities[random.nextInt(entities.length)]));
+            if (n % 25 == 0) {
+                if (n % 100 == 0) {
+                    g.pruneBefore(T0 + random.nextInt(1800) * SEC);
+                }
+                assertEquals(scan.bestPath(g), indexed.bestPath(g), "after " + n + " steps");
+                String entity = entities[random.nextInt(entities.length)];
+                assertEquals(scan.bestPathEndingAt(g, entity), indexed.bestPathEndingAt(g, entity));
+                assertEquals(scan.bestPathForIncident(g, "inc-3"), indexed.bestPathForIncident(g, "inc-3"));
+            }
+        }
+    }
+
+    @Test
     @DisplayName("the same finder can serve a different graph")
     void finderIsNotTiedToOneGraph() {
         addIntrusion();

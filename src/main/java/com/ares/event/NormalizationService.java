@@ -24,6 +24,10 @@ public class NormalizationService {
 
     private static final Logger logger = LoggerFactory.getLogger(NormalizationService.class);
     private final Config config;
+    /** Longest text kept per event field; longer text is cut (the raw log message and packet dump included). */
+    private final int maxTextLength;
+    /** Most structured fields kept from one log event. */
+    private final int maxFields;
 
     private static final Pattern USER_PATTERN = Pattern.compile("\\buser=([\\w.\\-\\\\$]+)");
     private static final Pattern SRC_IP_PATTERN = Pattern.compile("\\bfrom (\\d{1,3}(?:\\.\\d{1,3}){3})\\b");
@@ -67,7 +71,27 @@ public class NormalizationService {
     }
 
     public NormalizationService() {
-        this.config = ConfigFactory.load();
+        this(ConfigFactory.load());
+    }
+
+    /** @param config a configuration that may contain {@code ares.event.normalization} (limits default if absent) */
+    public NormalizationService(Config config) {
+        this.config = config;
+        this.maxTextLength = limit(config, "ares.event.normalization.maxTextLength", 4096);
+        this.maxFields = limit(config, "ares.event.normalization.maxFields", 32);
+    }
+
+    private static int limit(Config config, String path, int fallback) {
+        int value = config.hasPath(path) ? config.getInt(path) : fallback;
+        if (value < 1) {
+            throw new IllegalArgumentException("Invalid config: " + path + " must be positive");
+        }
+        return value;
+    }
+
+    /** Cuts event text to the configured length; null stays null. */
+    private String cap(String text) {
+        return text == null || text.length() <= maxTextLength ? text : text.substring(0, maxTextLength);
     }
 
     /**
@@ -104,7 +128,7 @@ public class NormalizationService {
                 "network_packet",
                 severity,
                 attributes,
-                packetEvent.getPacket().toString()
+                cap(packetEvent.getPacket().toString())
         );
     }
 
@@ -118,24 +142,24 @@ public class NormalizationService {
         String eventId = "log_" + timestamp + "_" + Math.abs(logEvent.getMessage().hashCode());
 
         Map<String, Object> attributes = new HashMap<>();
-        attributes.put("source", logEvent.getSource());
-        attributes.put("facilityOrLogType", logEvent.getFacilityOrLogType());
-        attributes.put("severityOrEventLevel", logEvent.getSeverityOrEventLevel());
-        attributes.put("eventId", logEvent.getEventId());
+        attributes.put("source", cap(logEvent.getSource()));
+        attributes.put("facilityOrLogType", cap(logEvent.getFacilityOrLogType()));
+        attributes.put("severityOrEventLevel", cap(logEvent.getSeverityOrEventLevel()));
+        attributes.put("eventId", cap(logEvent.getEventId()));
         attributes.putAll(extractLogEntities(logEvent));
 
         // Determine normalized severity based on source
-        String severity = determineLogSeverity(logEvent.getSource(), logEvent.getSeverityOrEventLevel(), logEvent.getMessage());
+        String severity = determineLogSeverity(logEvent.getSource(), logEvent.getSeverityOrEventLevel(), cap(logEvent.getMessage()));
         attributes.put("normalizedSeverity", severity);
 
         return new NormalizedEvent(
                 eventId,
                 timestamp,
-                logEvent.getSource(),
+                cap(logEvent.getSource()),
                 "system_log",
                 severity,
                 attributes,
-                logEvent.getMessage()
+                cap(logEvent.getMessage())
         );
     }
 
@@ -179,7 +203,7 @@ public class NormalizationService {
      */
     private Map<String, String> extractLogEntities(SystemLogCollector.LogEvent logEvent) {
         Map<String, String> entities = new HashMap<>();
-        String message = logEvent.getMessage() == null ? "" : logEvent.getMessage();
+        String message = logEvent.getMessage() == null ? "" : cap(logEvent.getMessage());
 
         Matcher m = USER_PATTERN.matcher(message);
         if (m.find()) {
@@ -195,7 +219,14 @@ public class NormalizationService {
             entities.put("host", m.group(1));
         }
 
-        entities.putAll(logEvent.getFields());
+        int kept = 0;
+        for (Map.Entry<String, String> field : logEvent.getFields().entrySet()) {
+            if (kept++ == maxFields) {
+                logger.debug("Dropping log fields beyond the first {}", maxFields);
+                break;
+            }
+            entities.put(cap(field.getKey()), cap(field.getValue()));
+        }
         return entities;
     }
 

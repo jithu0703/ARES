@@ -22,6 +22,14 @@ final class TargetAddress {
 
     /** @return the address in canonical text form if it is a blockable IP literal, otherwise null */
     static String blockable(String candidate) {
+        return blockable(candidate, ProtectedAddresses.NONE);
+    }
+
+    /**
+     * As {@link #blockable(String)}, but addresses the operator listed as protected (DNS servers, gateways, ...)
+     * are never blockable either.
+     */
+    static String blockable(String candidate, ProtectedAddresses protectedAddresses) {
         if (candidate == null) {
             return null;
         }
@@ -34,7 +42,7 @@ final class TargetAddress {
             InetAddress a = InetAddress.getByAddress(bytes);
             boolean unusable = a.isAnyLocalAddress() || a.isLoopbackAddress() || a.isLinkLocalAddress()
                     || a.isMulticastAddress() || isBroadcast(bytes);
-            return unusable ? null : a.getHostAddress();
+            return unusable || protectedAddresses.contains(bytes) ? null : a.getHostAddress();
         } catch (UnknownHostException e) {
             return null;
         }
@@ -53,7 +61,7 @@ final class TargetAddress {
     }
 
     /** Parses an IPv4 dotted quad or an IPv6 literal; null for anything else (hostnames, junk, injected text). */
-    private static byte[] literal(String s) {
+    static byte[] literal(String s) {
         var m = IPV4.matcher(s);
         if (m.matches()) {
             byte[] out = new byte[4];

@@ -3,7 +3,9 @@ package com.ares.graph;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -27,8 +29,22 @@ public class AttackPathFinder {
     private double[] viaPosterior = new double[0];
     private int[] viaFrom = new int[0];
 
+    // Positions (in the step list) of the steps per acting / affected entity. Only steps sharing an entity with a
+    // later step can link to it when the configuration says unrelated steps never link, so those are the only
+    // candidates looked at; otherwise (or when disabled) every step in the gap window is.
+    private final boolean indexed;
+    private final Map<String, Positions> bySource = new HashMap<>();
+    private final Map<String, Positions> byTarget = new HashMap<>();
+    private int[] candidates = new int[64];
+
     public AttackPathFinder(BayesianLinker linker) {
+        this(linker, true);
+    }
+
+    /** @param useIndex false forces the scan over every step in the gap window (kept for equivalence tests) */
+    AttackPathFinder(BayesianLinker linker, boolean useIndex) {
         this.linker = linker;
+        this.indexed = useIndex && linker.unrelatedStepsNeverLink();
     }
 
     /** @return the best chain over the whole graph, or empty if the graph has no steps */
@@ -60,8 +76,18 @@ public class AttackPathFinder {
             viaPosterior = Arrays.copyOf(viaPosterior, capacity);
             viaFrom = Arrays.copyOf(viaFrom, capacity);
         }
+        if (indexed) {
+            for (int p = cachedSteps.size() - 1; p >= keep; p--) {
+                bySource.get(cachedSteps.get(p).source()).removeLast();
+                byTarget.get(cachedSteps.get(p).target()).removeLast();
+            }
+        }
         for (int j = keep; j < n; j++) {
             extend(steps, j);
+            if (indexed) {
+                bySource.computeIfAbsent(steps.get(j).source(), k -> new Positions()).add(j);
+                byTarget.computeIfAbsent(steps.get(j).target(), k -> new Positions()).add(j);
+            }
         }
         cachedSteps = steps;
 
@@ -95,20 +121,83 @@ public class AttackPathFinder {
         double minPosterior = linker.minPosterior();
         score[j] = 0;
         viaFrom[j] = -1;
+        if (indexed) {
+            int count = gatherCandidates(steps, j, maxGapMs);
+            Arrays.sort(candidates, 0, count);
+            int previous = -1;
+            for (int c = count - 1; c >= 0; c--) { // nearest first, as the scan does
+                int i = candidates[c];
+                if (i != previous) {
+                    consider(steps, i, j, later, minPosterior);
+                    previous = i;
+                }
+            }
+            return;
+        }
         for (int i = j - 1; i >= 0; i--) {
             AttackStep earlier = steps.get(i);
             if (later.timestamp() - earlier.timestamp() > maxGapMs) {
                 break; // sorted by time, so everything further back is out of range too
             }
-            double p = linker.linkPosterior(earlier, later);
-            if (p >= minPosterior) {
-                double s = score[i] + Math.log(p / (1 - p));
-                if (viaFrom[j] < 0 || s > score[j]) {
-                    score[j] = s;
-                    viaFrom[j] = i;
-                    viaPosterior[j] = p;
-                }
+            consider(steps, i, j, later, minPosterior);
+        }
+    }
+
+    private void consider(List<AttackStep> steps, int i, int j, AttackStep later, double minPosterior) {
+        double p = linker.linkPosterior(steps.get(i), later);
+        if (p >= minPosterior) {
+            double s = score[i] + Math.log(p / (1 - p));
+            if (viaFrom[j] < 0 || s > score[j]) {
+                score[j] = s;
+                viaFrom[j] = i;
+                viaPosterior[j] = p;
             }
+        }
+    }
+
+    /**
+     * Collects the positions before {@code j}, within the gap window, of steps that share an entity with the
+     * later step: the same actor, the same victim, or the later actor having been the earlier victim.
+     */
+    private int gatherCandidates(List<AttackStep> steps, int j, long maxGapMs) {
+        AttackStep later = steps.get(j);
+        long oldest = later.timestamp() - maxGapMs;
+        int count = collect(bySource.get(later.source()), steps, oldest, 0);
+        count = collect(byTarget.get(later.target()), steps, oldest, count);
+        return collect(byTarget.get(later.source()), steps, oldest, count);
+    }
+
+    private int collect(Positions list, List<AttackStep> steps, long oldest, int count) {
+        if (list == null) {
+            return count;
+        }
+        for (int k = list.size - 1; k >= 0; k--) {
+            int i = list.items[k];
+            if (steps.get(i).timestamp() < oldest) {
+                break; // positions ascend with time
+            }
+            if (count == candidates.length) {
+                candidates = Arrays.copyOf(candidates, count * 2);
+            }
+            candidates[count++] = i;
+        }
+        return count;
+    }
+
+    /** Ascending step positions for one entity. */
+    private static final class Positions {
+        int[] items = new int[4];
+        int size;
+
+        void add(int position) {
+            if (size == items.length) {
+                items = Arrays.copyOf(items, size * 2);
+            }
+            items[size++] = position;
+        }
+
+        void removeLast() {
+            size--;
         }
     }
 

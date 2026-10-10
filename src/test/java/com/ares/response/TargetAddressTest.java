@@ -26,4 +26,27 @@ class TargetAddressTest {
     void malformedOrNonRemoteAddressesAreRejected(String candidate) {
         assertNull(TargetAddress.blockable(candidate));
     }
+
+    @Test
+    void protectedAddressesAndRangesAreNotBlockable() {
+        ProtectedAddresses p = ProtectedAddresses.parse(
+                java.util.List.of("203.0.113.9", "10.1.0.0/16", "192.0.2.128/25", "2001:db8::/32",
+                "100.64.0.0/10"));
+        assertNull(TargetAddress.blockable("203.0.113.9", p));
+        assertNull(TargetAddress.blockable("10.1.77.3", p));
+        assertNull(TargetAddress.blockable("192.0.2.200", p));
+        assertNull(TargetAddress.blockable("2001:db8::55", p));
+        assertNull(TargetAddress.blockable("100.100.1.1", p));
+        assertEquals("203.0.113.10", TargetAddress.blockable("203.0.113.10", p));
+        assertEquals("10.2.0.1", TargetAddress.blockable("10.2.0.1", p));
+        assertEquals("192.0.2.5", TargetAddress.blockable("192.0.2.5", p));
+        assertEquals("2001:db9:0:0:0:0:0:1", TargetAddress.blockable("2001:db9::1", p));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "dns.example.com", "10.0.0.0/33", "10.0.0.0/x", "10.0.0.0/-1", "1.2.3/24", "::1/129"})
+    void malformedProtectedEntriesFailFast(String entry) {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> ProtectedAddresses.parse(java.util.List.of(entry)));
+    }
 }
