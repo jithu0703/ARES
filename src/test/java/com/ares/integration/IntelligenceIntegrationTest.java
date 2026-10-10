@@ -82,6 +82,27 @@ class IntelligenceIntegrationTest {
     }
 
     @Test
+    @DisplayName("sequence anomaly detection is wired in when enabled, and absent by default")
+    void sequenceDetectorIsWiredWhenEnabled() {
+        Harness on = new Harness(Harness.with("ares.detection.sequence.enabled=true",
+                "ares.detection.sequence.minTransitions=50"));
+        long t = Harness.T0;
+        for (int i = 0; i < 100; i++) {
+            on.engine.process(syn(t += 100, "10.0.20.15", "10.0.10.5", 443));
+            on.engine.process(syn(t += 100, "10.0.20.15", "10.0.10.6", 25));
+        }
+        int alerts = 0;
+        for (int port : new int[]{3389, 22, 445, 23, 135, 139, 88, 389}) {
+            alerts += on.engine.process(syn(t += 100, "10.0.20.15", "10.0.10.9", port)).stream()
+                    .filter(a -> a.ruleId().equals("SEQ-001")).count();
+        }
+        assertEquals(1, alerts);
+
+        Harness off = new Harness();
+        assertEquals(0, off.engine.stats().alerts());
+    }
+
+    @Test
     @DisplayName("the demo's deception phases run through the pipeline and contain both visitors")
     void demoPhases() {
         h.play(DemoScenario.deceptionPhases(h.topology, h.cast, Harness.T0).stream()

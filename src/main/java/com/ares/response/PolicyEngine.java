@@ -3,9 +3,11 @@ package com.ares.response;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -39,6 +41,8 @@ public class PolicyEngine {
         Set<ActionType> denied = EnumSet.noneOf(ActionType.class);
         boolean denyAll = false;
         List<String> matched = new ArrayList<>();
+        Map<ActionType, String> permitSource = new HashMap<>();
+        Map<ActionType, String> escalateSource = new HashMap<>();
 
         for (Policy p : policies) {
             if (!p.enabled() || !p.condition().matches(context)) {
@@ -46,8 +50,14 @@ public class PolicyEngine {
             }
             matched.add(p.id());
             switch (p.effect()) {
-                case PERMIT -> permitted.addAll(p.actions());
-                case ESCALATE -> escalated.addAll(p.actions());
+                case PERMIT -> {
+                    permitted.addAll(p.actions());
+                    p.actions().forEach(a -> permitSource.putIfAbsent(a, p.id()));
+                }
+                case ESCALATE -> {
+                    escalated.addAll(p.actions());
+                    p.actions().forEach(a -> escalateSource.putIfAbsent(a, p.id()));
+                }
                 case DENY -> {
                     if (p.actions().isEmpty()) {
                         denyAll = true;
@@ -65,7 +75,10 @@ public class PolicyEngine {
             permitted.removeAll(denied);
             escalated.removeAll(denied);
         }
-        return new Decision(new ArrayList<>(permitted), new ArrayList<>(escalated), denied, denyAll, matched);
+        Map<ActionType, String> sources = new HashMap<>();
+        permitted.forEach(a -> sources.put(a, permitSource.get(a)));
+        escalated.forEach(a -> sources.put(a, escalateSource.get(a)));
+        return new Decision(new ArrayList<>(permitted), new ArrayList<>(escalated), denied, denyAll, matched, sources);
     }
 
     /** @return the policies in evaluation order */

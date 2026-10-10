@@ -493,6 +493,76 @@ class ResponseOrchestratorTest {
         assertTrue(env.isApplied(ActionType.BLOCK_IP, "203.0.113.5"));
     }
 
+    // ---- adaptive policies ----
+
+    private ResponseOrchestrator learning() {
+        ResponseOrchestrator o = orchestrator(config());
+        o.setAdaptive(new EffectivenessTracker(new AdaptiveConfig(true, 2, 0.35, 2, 2, 200, 100)));
+        return o;
+    }
+
+    private void blockAndUndoByOperator(ResponseOrchestrator o, String incidentId) {
+        o.respond(scanner(incidentId), assessmentById.get(incidentId));
+        o.rollback(incidentId, "rolled back by operator");
+    }
+
+    @Test
+    void anActionOperatorsKeepUndoingStopsRunningUnattended() {
+        ResponseOrchestrator o = learning();
+        blockAndUndoByOperator(o, "i1");
+        blockAndUndoByOperator(o, "i2");
+
+        List<ResponseRecord> out = o.respond(scanner("i3"), assessmentById.get("i3"));
+
+        ResponseRecord block = out.stream().filter(r -> r.type() == ActionType.BLOCK_IP).findFirst().orElseThrow();
+        assertEquals(Status.PENDING_APPROVAL, block.status());
+        assertTrue(block.detail().contains("RSP-001"), block.detail());
+        assertFalse(env.isApplied(ActionType.BLOCK_IP, "203.0.113.5"));
+    }
+
+    @Test
+    void approvingTheProposalsRestoresAutomaticResponse() {
+        ResponseOrchestrator o = learning();
+        blockAndUndoByOperator(o, "i1");
+        blockAndUndoByOperator(o, "i2");
+        for (String id : List.of("i3", "i4", "i5")) {
+            o.respond(scanner(id), assessmentById.get(id));
+            o.pending().stream().filter(r -> r.type() == ActionType.BLOCK_IP).forEach(r -> o.approve(r.recordId()));
+            o.rollback(id, "expired after 1s"); // each stood until it expired
+        }
+
+        List<ResponseRecord> out = o.respond(scanner("i6"), assessmentById.get("i6"));
+
+        assertEquals(Status.EXECUTED, out.stream().filter(r -> r.type() == ActionType.BLOCK_IP).findFirst()
+                .orElseThrow().status());
+    }
+
+    @Test
+    void withoutAFailingHistoryOrWhenOffNothingChanges() {
+        ResponseOrchestrator fresh = learning();
+        assertEquals(Status.EXECUTED, fresh.respond(scanner("i1"), assessmentById.get("i1")).stream()
+                .filter(r -> r.type() == ActionType.BLOCK_IP).findFirst().orElseThrow().status());
+
+        ResponseOrchestrator off = orchestrator(config()); // no tracker set
+        blockAndUndoByOperator(off, "j1");
+        blockAndUndoByOperator(off, "j2");
+        assertEquals(Status.EXECUTED, off.respond(scanner("j3"), assessmentById.get("j3")).stream()
+                .filter(r -> r.type() == ActionType.BLOCK_IP).findFirst().orElseThrow().status());
+    }
+
+    @Test
+    void adaptationNeverLiftsADeny() {
+        ResponseOrchestrator o = learning();
+        // a firewall as the victim: RSP-006 denies isolating it, whatever the history says
+        assessmentById.put("f1", assessment("f1", RiskLevel.HIGH, "asset:fw-1", 0.8, 3));
+        Incident i = incident("f1", Severity.HIGH, Set.of("asset:fw-1"), Set.of("HOST-004"), null);
+
+        o.respond(i, assessmentById.get("f1"));
+
+        assertTrue(o.audit().stream().noneMatch(r -> r.type() == ActionType.ISOLATE_HOST
+                && (r.status() == Status.EXECUTED || r.status() == Status.PENDING_APPROVAL)));
+    }
+
     @Test
     void configIsLoadedAndValidated() {
         ResponseConfig c = ResponseConfig.load();

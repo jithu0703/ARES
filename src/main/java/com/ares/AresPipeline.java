@@ -10,6 +10,8 @@ import com.ares.detection.DetectionConfig;
 import com.ares.detection.DetectionEngine;
 import com.ares.detection.DetectionPipeline;
 import com.ares.detection.Detector;
+import com.ares.detection.sequence.SequenceAnomalyDetector;
+import com.ares.detection.sequence.SequenceConfig;
 import com.ares.detection.correlation.EntityResolver;
 import com.ares.graph.AttackGraph;
 import com.ares.graph.AttackGraphBuilder;
@@ -21,6 +23,8 @@ import com.ares.intel.FileThreatIntelFeed;
 import com.ares.intel.ThreatIntelConfig;
 import com.ares.intel.ThreatIntelDetector;
 import com.ares.intel.ThreatIntelProvider;
+import com.ares.response.AdaptiveConfig;
+import com.ares.response.EffectivenessTracker;
 import com.ares.response.FeedbackConfig;
 import com.ares.response.FeedbackService;
 import com.ares.response.PolicyEngine;
@@ -68,9 +72,11 @@ public final class AresPipeline {
     private final RiskEngine riskEngine;
     private final ResponseOrchestrator responder;
     private final FeedbackService feedback;
+    private final EffectivenessTracker effectiveness;
     private final CompositeListener listener;
     private final DeceptionConfig deceptionConfig;
     private final ThreatIntelConfig intelConfig;
+    private final SequenceConfig sequenceConfig;
     private final ThreatIntelProvider intelFeed; // null when threat intelligence is off
 
     /**
@@ -99,6 +105,7 @@ public final class AresPipeline {
         this.detectionConfig = DetectionConfig.from(config);
         this.deceptionConfig = DeceptionConfig.from(config);
         this.intelConfig = ThreatIntelConfig.from(config);
+        this.sequenceConfig = SequenceConfig.from(config);
         this.intelFeed = intelConfig.enabled() ? new FileThreatIntelFeed(intelConfig, clock) : null;
         this.inventory = AssetInventory.fromTopology(topology, riskConfig);
 
@@ -115,6 +122,10 @@ public final class AresPipeline {
                 new PolicyEngine(PolicyLoader.loadResource(responseConfig.policiesResource())),
                 ActionCatalog.simulated(environment), GraphConfig.from(config), inventory, resolver, responseConfig,
                 riskEngine::assessmentOf, List.of(), clock::getAsLong, store::recordResponse);
+        this.effectiveness = new EffectivenessTracker(AdaptiveConfig.from(config));
+        if (effectiveness.enabled()) {
+            responder.setAdaptive(effectiveness);
+        }
         this.feedback = new FeedbackService(responder, FeedbackConfig.from(config), clock::getAsLong);
         this.listener = new CompositeListener(observer, graphBuilder, store, riskEngine, responder);
     }
@@ -136,11 +147,14 @@ public final class AresPipeline {
     }
 
     /**
-     * The detectors beyond rules and window anomalies: threat intelligence, and decoy
+     * The detectors beyond rules and window anomalies: sequence anomalies (when enabled), threat intelligence, and decoy
      * watching when the topology holds decoys (see {@code Decoys.plant}). Each engine gets its own, because detectors keep state.
      */
     private List<Detector> extraDetectors() {
         List<Detector> detectors = new ArrayList<>();
+        if (sequenceConfig.enabled()) {
+            detectors.add(new SequenceAnomalyDetector(sequenceConfig));
+        }
         if (intelFeed != null) {
             detectors.add(new ThreatIntelDetector(intelFeed, intelConfig));
         }
@@ -195,6 +209,11 @@ public final class AresPipeline {
 
     public ResponseOrchestrator responder() {
         return responder;
+    }
+
+    /** @return what the response engine has learned about its policies (empty unless adaptive policies are on) */
+    public EffectivenessTracker effectiveness() {
+        return effectiveness;
     }
 
     public FeedbackService feedback() {

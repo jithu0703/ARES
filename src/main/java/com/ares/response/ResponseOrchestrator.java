@@ -70,6 +70,7 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
     private final List<ResponseGuard> guards = new CopyOnWriteArrayList<>();
     private final LongSupplier clock;
     private final Consumer<ResponseRecord> sink;
+    private volatile EffectivenessTracker adaptive; // null: policies apply exactly as written
 
     private final Map<String, IncidentState> states = new LinkedHashMap<>(); // oldest-touched first
     private final Map<String, Pending> pending = new LinkedHashMap<>();
@@ -92,7 +93,7 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
     private record Pending(ResponseRecord record, ActionRequest request) {
     }
 
-    private record Planned(ActionType type, String target, boolean escalated) {
+    private record Planned(ActionType type, String target, boolean escalated, String policyId, boolean learned) {
     }
 
     /**
@@ -143,11 +144,14 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
         Decision decision = policies.evaluate(ctx);
 
         List<Planned> plan = new ArrayList<>();
+        EffectivenessTracker learner = adaptive;
         for (ActionType type : decision.permitted()) {
-            addTargets(plan, type, false, incident, ctx);
+            String policyId = decision.sources().get(type);
+            boolean undoneTooOften = learner != null && learner.shouldEscalate(policyId, type);
+            addTargets(plan, type, undoneTooOften, undoneTooOften, policyId, incident, ctx);
         }
         for (ActionType type : decision.escalated()) {
-            addTargets(plan, type, true, incident, ctx);
+            addTargets(plan, type, true, false, decision.sources().get(type), incident, ctx);
         }
 
         Optional<String> veto = plan.isEmpty() ? Optional.empty() : veto(incident, ctx);
@@ -176,8 +180,7 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
                 out.add(emit(rec.next(Status.SKIPPED, "no applicable target in this incident", now())));
             } else if (p.escalated() || isProtected(p)) {
                 st.attempted.add(key);
-                ResponseRecord waiting = emit(rec.next(Status.PENDING_APPROVAL, p.escalated()
-                        ? "policy requires approval" : "protected asset requires approval", now()));
+                ResponseRecord waiting = emit(rec.next(Status.PENDING_APPROVAL, waitingReason(p), now()));
                 pending.put(rec.recordId(), new Pending(waiting, request));
                 out.add(waiting);
             } else if (config.dryRun()) {
@@ -286,6 +289,14 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
         return out;
     }
 
+    /**
+     * Lets the orchestrator learn from outcomes: an automatic action whose (policy, action) pair the tracker finds
+     * ineffective waits for approval instead. Pass null to apply policies exactly as written.
+     */
+    public void setAdaptive(EffectivenessTracker tracker) {
+        this.adaptive = tracker;
+    }
+
     /** Adds a veto consulted before any action of an incident runs. */
     public void addGuard(ResponseGuard guard) {
         guards.add(guard);
@@ -332,13 +343,21 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
         return Optional.empty();
     }
 
-    private void addTargets(List<Planned> plan, ActionType type, boolean escalated, Incident incident,
-                            ResponseContext ctx) {
+    private void addTargets(List<Planned> plan, ActionType type, boolean escalated, boolean learned, String policyId,
+                            Incident incident, ResponseContext ctx) {
         List<String> targets = targetsFor(type, incident, ctx);
         if (targets.isEmpty()) {
-            plan.add(new Planned(type, NO_TARGET, escalated));
+            plan.add(new Planned(type, NO_TARGET, escalated, policyId, learned));
         }
-        targets.forEach(t -> plan.add(new Planned(type, t, escalated)));
+        targets.forEach(t -> plan.add(new Planned(type, t, escalated, policyId, learned)));
+    }
+
+    private String waitingReason(Planned p) {
+        if (p.learned()) {
+            return "approval required: " + p.policyId() + " / " + p.type() + " has often been undone (effectiveness "
+                    + String.format("%.2f", adaptive.score(p.policyId(), p.type())) + ")";
+        }
+        return p.escalated() ? "policy requires approval" : "protected asset requires approval";
     }
 
     private List<String> targetsFor(ActionType type, Incident incident, ResponseContext ctx) {
@@ -462,8 +481,13 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
     }
 
     private ResponseRecord newRecord(String incidentId, Planned p, List<String> policyIds) {
-        return new ResponseRecord("rsp-" + (++sequence), incidentId, p.type(), p.target(), Status.SKIPPED, "",
-                now(), policyIds);
+        ResponseRecord rec = new ResponseRecord("rsp-" + (++sequence), incidentId, p.type(), p.target(), Status.SKIPPED,
+                "", now(), policyIds);
+        EffectivenessTracker learner = adaptive;
+        if (learner != null) {
+            learner.register(rec.recordId(), p.policyId(), p.type());
+        }
+        return rec;
     }
 
     private ResponseRecord emit(ResponseRecord r) {
@@ -472,6 +496,10 @@ public class ResponseOrchestrator implements DetectionEngine.Listener {
             audit.removeFirst();
         }
         logger.info("RESPONSE {} incident {} {} {} - {}", r.status(), r.incidentId(), r.type(), r.target(), r.detail());
+        EffectivenessTracker learner = adaptive;
+        if (learner != null) {
+            learner.accept(r);
+        }
         try {
             sink.accept(r);
         } catch (RuntimeException e) {
