@@ -1,6 +1,8 @@
 package com.ares.integration;
 
 import com.ares.AresPipeline;
+import com.ares.deception.Decoys;
+import com.ares.deception.DeceptionConfig;
 import com.ares.demo.DemoScenario;
 import com.ares.demo.DemoScenario.Cast;
 import com.ares.detection.DetectionEngine;
@@ -22,8 +24,8 @@ final class Harness {
 
     static final long T0 = 1_700_000_000_000L;
 
-    final Map<String, Object> topology = new NetworkTopologyGenerator().generateTopology();
-    final Cast cast = DemoScenario.cast(topology);
+    final Map<String, Object> topology;
+    final Cast cast;
     final SimulatedEnvironment env = new SimulatedEnvironment();
     final AtomicLong clock = new AtomicLong(T0);
     final AresPipeline pipeline;
@@ -34,6 +36,8 @@ final class Harness {
     }
 
     Harness(Config config) {
+        topology = Decoys.plant(new NetworkTopologyGenerator().generateTopology(), DeceptionConfig.from(config));
+        cast = DemoScenario.cast(topology);
         pipeline = new AresPipeline(config, topology, clock::get, env, new DetectionEngine.Listener() { }, a -> { });
         engine = pipeline.engine();
     }

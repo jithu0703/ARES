@@ -7,6 +7,8 @@ import com.ares.dashboard.ui.DashboardLauncher;
 import com.ares.dashboard.view.ForceLayout;
 import com.ares.dashboard.view.LayoutConfig;
 import com.ares.dashboard.view.TopologyViewModel;
+import com.ares.deception.Decoys;
+import com.ares.deception.DeceptionConfig;
 import com.ares.demo.DemoScenario;
 import com.ares.detection.Alert;
 import com.ares.detection.DetectionEngine;
@@ -59,7 +61,8 @@ public class Main {
         boolean demo = Arrays.asList(args).contains("--demo");
 
         // Network simulation: the topology doubles as the asset inventory for entity resolution and risk
-        Map<String, Object> topology = new NetworkTopologyGenerator().generateTopology();
+        Map<String, Object> topology = Decoys.plant(new NetworkTopologyGenerator().generateTopology(),
+                DeceptionConfig.from(config));
 
         // Graph, risk, response and dashboard state; see AresPipeline for the wiring and its thread rules
         AresPipeline pipeline = new AresPipeline(topology, System::currentTimeMillis, new SimulatedEnvironment(),
@@ -98,7 +101,7 @@ public class Main {
         });
 
         // Scripted intrusion, fed through the same actor as the collectors
-        Thread demoPlayer = demo ? DemoScenario.start(DemoScenario.cast(topology),
+        Thread demoPlayer = demo ? DemoScenario.start(DemoScenario.cast(topology), topology,
                 e -> system.tell(new DetectionPipeline.Ingest(e))) : null;
 
         AtomicBoolean stopped = new AtomicBoolean();

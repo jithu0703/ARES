@@ -41,6 +41,7 @@ public class DetectionEngine {
     private final DetectionConfig config;
     private final RuleDetector ruleDetector; // null when disabled
     private final AnomalyDetector anomalyDetector; // null when disabled
+    private final List<Detector> extraDetectors; // threat intelligence, deception, ...
     private final AlertCorrelator correlator;
     private final Listener listener;
 
@@ -50,6 +51,13 @@ public class DetectionEngine {
 
     public DetectionEngine(DetectionConfig config, RuleDetector ruleDetector, AnomalyDetector anomalyDetector,
                            AlertCorrelator correlator, Listener listener) {
+        this(config, ruleDetector, anomalyDetector, List.of(), correlator, listener);
+    }
+
+    /** @param extraDetectors further detectors run on every event after the rule and anomaly detectors */
+    public DetectionEngine(DetectionConfig config, RuleDetector ruleDetector, AnomalyDetector anomalyDetector,
+                           List<Detector> extraDetectors, AlertCorrelator correlator, Listener listener) {
+        this.extraDetectors = List.copyOf(extraDetectors);
         this.config = config;
         this.ruleDetector = ruleDetector;
         this.anomalyDetector = anomalyDetector;
@@ -59,10 +67,17 @@ public class DetectionEngine {
 
     /** Builds the engine from configuration, honouring the rule/anomaly enabled switches. */
     public static DetectionEngine fromConfig(DetectionConfig config, EntityResolver resolver, Listener listener) {
+        return fromConfig(config, resolver, listener, List.of());
+    }
+
+    /** As above, with further detectors (each engine needs its own: detectors are stateful). */
+    public static DetectionEngine fromConfig(DetectionConfig config, EntityResolver resolver, Listener listener,
+                                             List<Detector> extraDetectors) {
         return new DetectionEngine(
                 config,
                 config.ruleEnabled() ? RuleDetector.fromConfig(config) : null,
                 config.anomalyEnabled() ? AnomalyDetector.fromConfig(config) : null,
+                extraDetectors,
                 AlertCorrelator.fromConfig(config, resolver),
                 listener);
     }
@@ -76,6 +91,9 @@ public class DetectionEngine {
         }
         if (anomalyDetector != null) {
             run(anomalyDetector, event, produced);
+        }
+        for (Detector extra : extraDetectors) {
+            run(extra, event, produced);
         }
         for (Alert alert : produced) {
             publish(alert);

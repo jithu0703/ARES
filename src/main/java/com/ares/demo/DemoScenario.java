@@ -1,5 +1,6 @@
 package com.ares.demo;
 
+import com.ares.deception.Decoys;
 import com.ares.event.NormalizationService.NormalizedEvent;
 import com.ares.network.NetworkTopologyGenerator.NetworkNode;
 import com.ares.network.NetworkTopologyGenerator.NodeType;
@@ -36,6 +37,10 @@ public final class DemoScenario {
 
     public static final String ATTACKER = "203.0.113.9";
     public static final String SCANNER = "198.51.100.7";
+    /** An outside address that wanders onto a decoy. */
+    public static final String PROBER = "203.0.113.77";
+    /** An address on the default threat-intelligence feed. */
+    public static final String LISTED = "192.0.2.66";
     public static final String ACCOUNT = "svc-backup";
 
     /** A named stretch of the story; its events carry absolute timestamps. */
@@ -138,7 +143,12 @@ public final class DemoScenario {
      */
     public static void play(Cast cast, Consumer<NormalizedEvent> sink, LongSupplier clock, Sleeper sleeper)
             throws InterruptedException {
-        List<Phase> phases = script(cast, clock.getAsLong());
+        play(script(cast, clock.getAsLong()), sink, clock, sleeper);
+    }
+
+    /** Plays the given phases in real time; each event is delivered when the clock reaches its timestamp. */
+    public static void play(List<Phase> phases, Consumer<NormalizedEvent> sink, LongSupplier clock, Sleeper sleeper)
+            throws InterruptedException {
         for (int i = 0; i < phases.size(); i++) {
             Phase phase = phases.get(i);
             boolean announced = false;
@@ -157,11 +167,50 @@ public final class DemoScenario {
         logger.info("DEMO finished: approve or reject the pending actions, or mark an incident as a false positive");
     }
 
+    /**
+     * The deception and threat-intelligence episodes that follow the main story (from {@code t0 + 45 s}):
+     * an outside address touches a decoy, and a listed address ({@value #LISTED}) knocks on a workstation.
+     * Each is skipped when the topology has no decoy / the default feed is not in use, so this is safe to append.
+     *
+     * @param topology a topology from {@code Decoys.plant}
+     */
+    public static List<Phase> deceptionPhases(Map<String, Object> topology, Cast cast, long t0) {
+        List<Phase> phases = new ArrayList<>();
+        if (topology.get("nodes") instanceof List<?> nodes) {
+            for (Object o : nodes) {
+                if (o instanceof NetworkNode n && Decoys.isDecoy(n)) {
+                    List<NormalizedEvent> touch = new ArrayList<>();
+                    for (int i = 0; i < 3; i++) {
+                        touch.add(tcp(t0 + 45_000 + i * 300L, PROBER, n.getIpAddress(), 445 + i));
+                    }
+                    phases.add(new Phase("Deception: " + PROBER + " touches the decoy " + n.getHostname(), touch));
+                    break;
+                }
+            }
+        }
+        phases.add(new Phase("Threat intelligence: listed address " + LISTED + " knocks on " + cast.workstation().getHostname(),
+                List.of(tcp(t0 + 50_000, LISTED, cast.workstation().getIpAddress(), 3389))));
+        return phases;
+    }
+
     /** Starts {@link #play} on a daemon thread named "demo", with the system clock. */
     public static Thread start(Cast cast, Consumer<NormalizedEvent> sink) {
+        return start(clock -> script(cast, clock), sink);
+    }
+
+    /** As above, playing {@code script(cast, now)} followed by {@code more(cast, now)}. */
+    public static Thread start(Cast cast, Map<String, Object> topology, Consumer<NormalizedEvent> sink) {
+        return start(now -> {
+            List<Phase> all = new ArrayList<>(script(cast, now));
+            all.addAll(deceptionPhases(topology, cast, now));
+            return all;
+        }, sink);
+    }
+
+    private static Thread start(java.util.function.LongFunction<List<Phase>> story, Consumer<NormalizedEvent> sink) {
         Thread t = new Thread(() -> {
             try {
-                play(cast, sink, System::currentTimeMillis, Thread::sleep);
+                play(story.apply(System.currentTimeMillis()), sink, System::currentTimeMillis, Thread::sleep);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }

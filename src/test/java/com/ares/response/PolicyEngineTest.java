@@ -220,7 +220,7 @@ class PolicyEngineTest {
 
     @Test
     void defaultPoliciesLoad() {
-        assertEquals(6, defaults.policies().size());
+        assertEquals(7, defaults.policies().size());
     }
 
     @Test

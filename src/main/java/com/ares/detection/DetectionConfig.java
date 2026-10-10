@@ -3,6 +3,8 @@ package com.ares.detection;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 
+import java.util.Set;
+
 /**
  * Typed view of the {@code ares.detection.*} configuration subtree.
  */
@@ -29,7 +31,8 @@ public record DetectionConfig(
 
         int correlationWindowSeconds,
         int correlationMinAlerts,
-        int correlationMaxIncidents) {
+        int correlationMaxIncidents,
+        Set<String> correlationImmediateRuleIds) {
 
     /** Loads from the default application configuration. */
     public static DetectionConfig load() {
@@ -65,7 +68,8 @@ public record DetectionConfig(
 
                 c.getInt("windowSeconds"),
                 c.getInt("minAlerts"),
-                c.getInt("maxIncidents"));
+                c.getInt("maxIncidents"),
+                c.hasPath("immediateRuleIds") ? Set.copyOf(c.getStringList("immediateRuleIds")) : Set.of());
         cfg.validate();
         return cfg;
     }

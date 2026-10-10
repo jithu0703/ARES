@@ -49,7 +49,7 @@ class PackagedJarSmokeTest {
 
         assertTrue(finished, "the JAR did not exit in time:\n" + log);
         assertEquals(0, p.exitValue(), log);
-        for (String expected : List.of("ARES initialization complete", "DEMO 1/5", "INCIDENT", "RESPONSE EXECUTED")) {
+        for (String expected : List.of("ARES initialization complete", "DEMO 1/", "INCIDENT", "RESPONSE EXECUTED")) {
             assertTrue(log.contains(expected), "missing '" + expected + "' in:\n" + log);
         }
     }

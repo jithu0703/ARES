@@ -36,6 +36,24 @@ class AlertCorrelatorTest {
         return alert(ts, ruleId, Severity.MEDIUM, Map.of("srcIp", srcIp));
     }
 
+    @Test
+    @DisplayName("an alert of an immediate rule is reported on its own; others still wait for minAlerts")
+    void immediateRulesReportFromTheFirstAlert() {
+        AlertCorrelator c = new AlertCorrelator(resolver, 300, 2, 100, java.util.Set.of("DECOY-001"));
+
+        Optional<Incident> ordinary = c.add(alert(T0, "NET-001", "10.0.0.5"));
+        Optional<Incident> immediate = c.add(alert(T0, "DECOY-001", "203.0.113.9"));
+        Optional<Incident> joined = c.add(alert(T0 + MIN, "NET-001", "203.0.113.9"));
+
+        assertAll(
+                () -> assertTrue(ordinary.isEmpty()),
+                () -> assertTrue(immediate.isPresent()),
+                () -> assertEquals(1, immediate.get().alertCount()),
+                () -> assertTrue(joined.isPresent()),
+                () -> assertEquals(immediate.get().incidentId(), joined.get().incidentId()),
+                () -> assertEquals(1, c.incidents().size(), "only the immediate incident is reportable"));
+    }
+
     // ---- grouping -----------------------------------------------------------------------------------
 
     @Test

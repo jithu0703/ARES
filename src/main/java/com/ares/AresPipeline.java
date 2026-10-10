@@ -3,10 +3,13 @@ package com.ares;
 import akka.actor.typed.Behavior;
 import com.ares.dashboard.DashboardConfig;
 import com.ares.dashboard.state.DashboardStore;
+import com.ares.deception.DecoyDetector;
+import com.ares.deception.DeceptionConfig;
 import com.ares.detection.CompositeListener;
 import com.ares.detection.DetectionConfig;
 import com.ares.detection.DetectionEngine;
 import com.ares.detection.DetectionPipeline;
+import com.ares.detection.Detector;
 import com.ares.detection.correlation.EntityResolver;
 import com.ares.graph.AttackGraph;
 import com.ares.graph.AttackGraphBuilder;
@@ -14,6 +17,10 @@ import com.ares.graph.AttackPathFinder;
 import com.ares.graph.BayesianLinker;
 import com.ares.graph.GraphConfig;
 import com.ares.graph.LinkingConfig;
+import com.ares.intel.FileThreatIntelFeed;
+import com.ares.intel.ThreatIntelConfig;
+import com.ares.intel.ThreatIntelDetector;
+import com.ares.intel.ThreatIntelProvider;
 import com.ares.response.FeedbackConfig;
 import com.ares.response.FeedbackService;
 import com.ares.response.PolicyEngine;
@@ -30,6 +37,7 @@ import com.ares.risk.VulnerabilityCatalog;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -61,6 +69,9 @@ public final class AresPipeline {
     private final ResponseOrchestrator responder;
     private final FeedbackService feedback;
     private final CompositeListener listener;
+    private final DeceptionConfig deceptionConfig;
+    private final ThreatIntelConfig intelConfig;
+    private final ThreatIntelProvider intelFeed; // null when threat intelligence is off
 
     /**
      * @param topology      from {@code NetworkTopologyGenerator.generateTopology()}; also the asset inventory
@@ -86,6 +97,9 @@ public final class AresPipeline {
         this.dashboardConfig = DashboardConfig.from(config);
         this.responseConfig = ResponseConfig.from(config);
         this.detectionConfig = DetectionConfig.from(config);
+        this.deceptionConfig = DeceptionConfig.from(config);
+        this.intelConfig = ThreatIntelConfig.from(config);
+        this.intelFeed = intelConfig.enabled() ? new FileThreatIntelFeed(intelConfig, clock) : null;
         this.inventory = AssetInventory.fromTopology(topology, riskConfig);
 
         AttackGraphBuilder graphBuilder = new AttackGraphBuilder(graph, GraphConfig.from(config), resolver);
@@ -113,12 +127,30 @@ public final class AresPipeline {
 
     /** @return a synchronous detection engine feeding the chain; the caller's thread is the detection thread */
     public DetectionEngine engine() {
-        return DetectionEngine.fromConfig(detectionConfig, resolver, listener);
+        return DetectionEngine.fromConfig(detectionConfig, resolver, listener, extraDetectors());
     }
 
     /** @return the actor hosting the detection engine, for {@code ActorSystem.create} */
     public Behavior<DetectionPipeline.Command> behavior() {
-        return DetectionPipeline.create(detectionConfig, resolver, listener);
+        return DetectionPipeline.create(detectionConfig, resolver, listener, this::extraDetectors);
+    }
+
+    /**
+     * The detectors beyond rules and window anomalies: threat intelligence, and decoy
+     * watching when the topology holds decoys (see {@code Decoys.plant}). Each engine gets its own, because detectors keep state.
+     */
+    private List<Detector> extraDetectors() {
+        List<Detector> detectors = new ArrayList<>();
+        if (intelFeed != null) {
+            detectors.add(new ThreatIntelDetector(intelFeed, intelConfig));
+        }
+        if (deceptionConfig.enabled()) {
+            DecoyDetector decoys = new DecoyDetector(topology, deceptionConfig);
+            if (decoys.decoyCount() > 0) {
+                detectors.add(decoys);
+            }
+        }
+        return detectors;
     }
 
     public Map<String, Object> topology() {

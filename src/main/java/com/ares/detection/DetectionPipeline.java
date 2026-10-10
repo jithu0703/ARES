@@ -11,6 +11,8 @@ import com.ares.detection.correlation.EntityResolver;
 import com.ares.event.NormalizationService.NormalizedEvent;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * Akka Typed actor that owns a {@link DetectionEngine}. Funnelling every event through one mailbox
@@ -50,8 +52,15 @@ public final class DetectionPipeline extends AbstractBehavior<DetectionPipeline.
      */
     public static Behavior<Command> create(DetectionConfig config, EntityResolver resolver,
                                            DetectionEngine.Listener listener) {
+        return create(config, resolver, listener, List::of);
+    }
+
+    /** @param extraDetectors builds the further detectors, once, when the actor starts */
+    public static Behavior<Command> create(DetectionConfig config, EntityResolver resolver,
+                                           DetectionEngine.Listener listener,
+                                           Supplier<List<Detector>> extraDetectors) {
         return Behaviors.setup(ctx -> Behaviors.withTimers(timers -> {
-            DetectionEngine engine = DetectionEngine.fromConfig(config, resolver, listener);
+            DetectionEngine engine = DetectionEngine.fromConfig(config, resolver, listener, extraDetectors.get());
             scheduleRuleReload(config, timers);
             ctx.getLog().info("Detection pipeline started: {} enabled rules, anomaly detection {}",
                     engine.stats().enabledRules(), config.anomalyEnabled() ? "on" : "off");

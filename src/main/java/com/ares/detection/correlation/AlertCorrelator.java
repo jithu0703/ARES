@@ -19,7 +19,9 @@ import java.util.UUID;
 /**
  * Temporal-window event correlation. Alerts that share a resolved entity key and lie within
  * {@code windowSeconds} of an incident's time span join that incident; an alert bridging two incidents
- * merges them. Incidents with fewer than {@code minAlerts} alerts are tracked but not reported.
+ * merges them. Incidents with fewer than {@code minAlerts} alerts are tracked but not reported, unless one of
+ * their alerts has a rule id the operator marked immediate (a decoy touched, a known-malicious address): one such
+ * alert is evidence enough.
  *
  * <p>Time is alert time (event time), not wall-clock, and the correlator tolerates modest reordering:
  * an incident closes only once an alert more than one window past its last alert has been seen.
@@ -45,7 +47,12 @@ public class AlertCorrelator {
         int alertCount;
         Severity maxSeverity = Severity.LOW;
         boolean open = true;
+        boolean immediate;
         final long sequence;
+
+        boolean reportable(int minAlerts) {
+            return immediate || alertCount >= minAlerts;
+        }
 
         Tracked(String id, long sequence) {
             this.id = id;
@@ -86,6 +93,7 @@ public class AlertCorrelator {
     private final long windowMillis;
     private final int minAlerts;
     private final int maxIncidents;
+    private final Set<String> immediateRuleIds;
 
     private final Map<String, Tracked> incidents = new LinkedHashMap<>();
     private final Map<String, Set<String>> incidentsByKey = new HashMap<>();
@@ -93,6 +101,12 @@ public class AlertCorrelator {
     private long sequence;
 
     public AlertCorrelator(EntityResolver resolver, int windowSeconds, int minAlerts, int maxIncidents) {
+        this(resolver, windowSeconds, minAlerts, maxIncidents, Set.of());
+    }
+
+    /** @param immediateRuleIds an incident holding an alert of one of these rules is reported from its first alert */
+    public AlertCorrelator(EntityResolver resolver, int windowSeconds, int minAlerts, int maxIncidents,
+                           Set<String> immediateRuleIds) {
         if (windowSeconds < 1 || minAlerts < 1 || maxIncidents < 1) {
             throw new IllegalArgumentException("windowSeconds, minAlerts and maxIncidents must be positive");
         }
@@ -100,11 +114,12 @@ public class AlertCorrelator {
         this.windowMillis = windowSeconds * 1000L;
         this.minAlerts = minAlerts;
         this.maxIncidents = maxIncidents;
+        this.immediateRuleIds = Set.copyOf(immediateRuleIds);
     }
 
     public static AlertCorrelator fromConfig(DetectionConfig c, EntityResolver resolver) {
         return new AlertCorrelator(resolver, c.correlationWindowSeconds(), c.correlationMinAlerts(),
-                c.correlationMaxIncidents());
+                c.correlationMaxIncidents(), c.correlationImmediateRuleIds());
     }
 
     /**
@@ -146,12 +161,15 @@ public class AlertCorrelator {
         }
 
         target.add(alert);
+        if (immediateRuleIds.contains(alert.ruleId())) {
+            target.immediate = true;
+        }
         for (String key : keys) {
             link(target, key);
         }
         evictIfNeeded();
 
-        return target.alertCount >= minAlerts
+        return target.reportable(minAlerts)
                 ? Optional.of(target.snapshot()) : Optional.empty();
     }
 
@@ -159,7 +177,7 @@ public class AlertCorrelator {
     public List<Incident> incidents() {
         List<Incident> out = new ArrayList<>();
         for (Tracked t : incidents.values()) {
-            if (t.alertCount >= minAlerts) {
+            if (t.reportable(minAlerts)) {
                 out.add(t.snapshot());
             }
         }
@@ -172,7 +190,7 @@ public class AlertCorrelator {
         for (Tracked t : incidents.values()) {
             if (t.open) {
                 t.open = false;
-                if (t.alertCount >= minAlerts) {
+                if (t.reportable(minAlerts)) {
                     closed.add(t.snapshot());
                 }
             }
@@ -202,6 +220,7 @@ public class AlertCorrelator {
             into.add(a);
         }
         into.alertCount += from.alertCount - from.alerts.size(); // alerts `from` had already dropped
+        into.immediate |= from.immediate;
         for (String key : from.keys) {
             Set<String> ids = incidentsByKey.get(key);
             if (ids != null) {
