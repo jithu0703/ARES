@@ -1,0 +1,152 @@
+:root {
+  /* Dark Theme (Default) */
+  --bg-app: #14171c;
+  --bg-panel: #1b1f26;
+  --bg-raised: #232832;
+  --bg-hover: rgba(255, 255, 255, 0.04);
+  --line: #2c323d;
+  --line-subtle: #222730;
+  --text: #e4e7ec;
+  --text-muted: #8a93a1;
+
+  /* Accent */
+  --accent: #6aa6f8;
+  --accent-hover: #82b6fa;
+  --accent-subtle: rgba(106, 166, 248, 0.12);
+  --accent-text: #ffffff;
+  --brand-red: #ff6464;
+
+  /* Severity Ramp (Data Only) */
+  --sev-normal: #5c9ded;
+  --sev-normal-tint: rgba(92, 157, 237, 0.14);
+  --sev-low: #7fcf8e;
+  --sev-low-tint: rgba(127, 207, 142, 0.14);
+  --sev-medium: #e8c273;
+  --sev-medium-tint: rgba(232, 194, 115, 0.14);
+  --sev-high: #f28c45;
+  --sev-high-tint: rgba(242, 140, 69, 0.14);
+  --sev-critical: #ff6464;
+  --sev-critical-tint: rgba(255, 100, 100, 0.16);
+
+  /* External Address */
+  --external-addr: #c58af0;
+  --external-addr-tint: rgba(197, 138, 240, 0.14);
+
+  /* MITRE ATT&CK Stages */
+  --stage-recon: #56b6c2;
+  --stage-cred: #5c9ded;
+  --stage-init: #a48df0;
+  --stage-exec: #c678dd;
+  --stage-persist: #e5c07b;
+  --stage-evasion: #d19a66;
+  --stage-lateral: #f0883e;
+  --stage-exfil: #ff6464;
+  --stage-unknown: #8a93a1;
+
+  /* Typography */
+  --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  --font-xs: 12px;
+  --font-sm: 13px;
+  --font-base: 14px;
+  --font-md: 16px;
+  --font-lg: 20px;
+
+  --lh-xs: 16px;
+  --lh-sm: 18px;
+  --lh-base: 20px;
+  --lh-md: 22px;
+  --lh-lg: 26px;
+
+  /* Radii */
+  --radius-control: 4px;
+  --radius-panel: 10px;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Component Dimensions */
+  --rail-width: 200px;
+  --topbar-height: 48px;
+  --table-row-height: 40px;
+  --drawer-width: 500px;
+
+  /* Shadows - ONLY for the slide-over drawer */
+  --shadow-drawer: -8px 0 24px rgba(0, 0, 0, 0.5);
+}
+
+/* Light Theme */
+[data-theme="light"] {
+  --bg-app: #f4f6f8;
+  --bg-panel: #ffffff;
+  --bg-raised: #ebeef2;
+  --bg-hover: rgba(0, 0, 0, 0.03);
+  --line: #d0d6e0;
+  --line-subtle: #e4e8ef;
+  --text: #181b20;
+  --text-muted: #606875;
+
+  --accent: #2b6cb0;
+  --accent-hover: #22568d;
+  --accent-subtle: rgba(43, 108, 176, 0.10);
+  --accent-text: #ffffff;
+  --brand-red: #c52828;
+
+  --sev-normal: #2b6cb0;
+  --sev-normal-tint: rgba(43, 108, 176, 0.10);
+  --sev-low: #2e8540;
+  --sev-low-tint: rgba(46, 133, 64, 0.12);
+  --sev-medium: #9c6500;
+  --sev-medium-tint: rgba(156, 101, 0, 0.12);
+  --sev-high: #b84e09;
+  --sev-high-tint: rgba(184, 78, 9, 0.12);
+  --sev-critical: #c52828;
+  --sev-critical-tint: rgba(197, 40, 40, 0.12);
+
+  --external-addr: #823ec9;
+  --external-addr-tint: rgba(130, 62, 201, 0.10);
+
+  --shadow-drawer: -8px 0 24px rgba(0, 0, 0, 0.15);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg-app: #f4f6f8;
+    --bg-panel: #ffffff;
+    --bg-raised: #ebeef2;
+    --bg-hover: rgba(0, 0, 0, 0.03);
+    --line: #d0d6e0;
+    --line-subtle: #e4e8ef;
+    --text: #181b20;
+    --text-muted: #606875;
+
+    --accent: #2b6cb0;
+    --accent-hover: #22568d;
+    --accent-subtle: rgba(43, 108, 176, 0.10);
+    --accent-text: #ffffff;
+    --brand-red: #c52828;
+
+    --sev-normal: #2b6cb0;
+    --sev-normal-tint: rgba(43, 108, 176, 0.10);
+    --sev-low: #2e8540;
+    --sev-low-tint: rgba(46, 133, 64, 0.12);
+    --sev-medium: #9c6500;
+    --sev-medium-tint: rgba(156, 101, 0, 0.12);
+    --sev-high: #b84e09;
+    --sev-high-tint: rgba(184, 78, 9, 0.12);
+    --sev-critical: #c52828;
+    --sev-critical-tint: rgba(197, 40, 40, 0.12);
+
+    --external-addr: #823ec9;
+    --external-addr-tint: rgba(130, 62, 201, 0.10);
+
+    --shadow-drawer: -8px 0 24px rgba(0, 0, 0, 0.15);
+  }
+}
