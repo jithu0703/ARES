@@ -8,13 +8,13 @@ at the other. This document explains how the pieces fit, how each stage decides,
 ```
  collectors            normalization              detection                       correlation
 ┌────────────┐      ┌─────────────────┐      ┌─────────────────────────┐      ┌─────────────────┐
-│ packets    │      │ common event    │      │ signature rules (HOCON) │      │ alerts sharing   │
-│ (Pcap4J)   │─────▶│ format:         │─────▶│ Z-score / EWMA          │─────▶│ an entity within │
-│ system logs│      │ srcIp, dstIp,   │      │ Isolation Forest        │      │ a time window    │
-│ (simulated)│      │ ports, user,    │      │ threat-intel + decoys   │      │ become incidents │
+│ packets    │      │ common event    │      │ signature rules (HOCON) │      │ alerts sharing  │
+│ (Pcap4J)   │─────▶│ format:         |────▶│ Z-score / EWMA          │────▶│ an entity within│
+│ system logs│      │ srcIp, dstIp,   │      │ Isolation Forest        │      │ a time window   │
+│ (simulated)│      │ ports, user,    │      │ threat-intel + decoys   │      │ become incidents│
 └────────────┘      │ host, text caps │      │ sequence model (opt.)   │      └────────┬────────┘
                     └─────────────────┘      └─────────────────────────┘               │
-                                                                                        ▼
+                                                                                       ▼
    dashboard / reports ◀── response ◀── risk ◀── attack graph  ◀───────────── incident listeners
    (read snapshots)        (policies,     (CVSS ×     (TinkerPop, Bayesian         (run in a fixed order
                             approvals,     asset       linking, best path)          on the detection thread)
